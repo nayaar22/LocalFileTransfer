@@ -9,6 +9,7 @@ enum UploadError: LocalizedError {
     case unreadable
     case photosDenied
     case folder
+    case tooLarge
 
     var errorDescription: String? {
         switch self {
@@ -18,6 +19,7 @@ enum UploadError: LocalizedError {
         case .unreadable: return "Impossible de lire ce fichier."
         case .photosDenied: return "Accès à Photos refusé."
         case .folder: return "Les dossiers ne sont pas pris en charge (mets-les dans un .zip)."
+        case .tooLarge: return "Impossible de réduire cette image sous la limite de taille."
         }
     }
 }

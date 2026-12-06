@@ -111,6 +111,7 @@ final class TransferModel: ObservableObject {
         var ok = 0
         var failed = 0
         var lastError = ""
+        var shrunk = 0
         let total = Double(items.count)
 
         for (index, item) in items.enumerated() {
@@ -125,10 +126,17 @@ final class TransferModel: ObservableObject {
                 defer { try? FileManager.default.removeItem(at: file.url.deletingLastPathComponent()) }
                 var uploadURL = file.url
                 var converted: URL?
-                if options.convertHEIC,
-                   let jpg = try ImageConverter.jpegCopyIfHEIC(of: file.url, options: options) {
-                    uploadURL = jpg
-                    converted = jpg
+                if options.needsImageWork {
+                    status = "Optimisation de l'image \(index + 1)/\(items.count)…"
+                    let src = file.url
+                    let prepared = try await Task.detached(priority: .userInitiated) {
+                        try ImageConverter.prepare(of: src, options: options)
+                    }.value
+                    if let p = prepared {
+                        uploadURL = p.url
+                        converted = p.url
+                        if p.shrunk { shrunk += 1 }
+                    }
                 }
                 defer {
                     if let c = converted { try? FileManager.default.removeItem(at: c.deletingLastPathComponent()) }
@@ -142,6 +150,7 @@ final class TransferModel: ObservableObject {
             overall = Double(index + 1) / total
         }
         status = summary(ok: ok, failed: failed, lastError: lastError, verb: "envoyé(s)")
+                + shrinkNote(shrunk, options)
     }
 
     // MARK: - Envoi (fichiers de tout type)
@@ -156,6 +165,7 @@ final class TransferModel: ObservableObject {
         var ok = 0
         var failed = 0
         var lastError = ""
+        var shrunk = 0
         let total = Double(urls.count)
 
         for (index, url) in urls.enumerated() {
@@ -170,10 +180,17 @@ final class TransferModel: ObservableObject {
                 if isDir { throw UploadError.folder }
                 var uploadURL = url
                 var converted: URL?
-                if options.convertHEIC,
-                   let jpg = try ImageConverter.jpegCopyIfHEIC(of: url, options: options) {
-                    uploadURL = jpg
-                    converted = jpg
+                if options.needsImageWork {
+                    status = "Optimisation de l'image \(index + 1)/\(urls.count)…"
+                    let src = url
+                    let prepared = try await Task.detached(priority: .userInitiated) {
+                        try ImageConverter.prepare(of: src, options: options)
+                    }.value
+                    if let p = prepared {
+                        uploadURL = p.url
+                        converted = p.url
+                        if p.shrunk { shrunk += 1 }
+                    }
                 }
                 defer {
                     if let c = converted { try? FileManager.default.removeItem(at: c.deletingLastPathComponent()) }
@@ -187,6 +204,11 @@ final class TransferModel: ObservableObject {
             overall = Double(index + 1) / total
         }
         status = summary(ok: ok, failed: failed, lastError: lastError, verb: "envoyé(s)")
+                + shrinkNote(shrunk, options)
+    }
+
+    private func shrinkNote(_ n: Int, _ options: SendOptions) -> String {
+        n > 0 ? " — \(n) image(s) réduite(s) sous \(String(format: "%.1f", options.maxMB)) Mo" : ""
     }
 
     private func summary(ok: Int, failed: Int, lastError: String, verb: String) -> String {

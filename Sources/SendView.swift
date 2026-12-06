@@ -12,6 +12,8 @@ struct SendView: View {
     @AppStorage("convertHEIC") private var convertHEIC = true
     @AppStorage("jpegQuality") private var jpegQuality = 0.9
     @AppStorage("stripLocation") private var stripLocation = false
+    @AppStorage("limitSize") private var limitSize = false
+    @AppStorage("maxMB") private var maxMB = 9.0
 
     @State private var selection: [PhotosPickerItem] = []
     @State private var showImporter = false
@@ -19,7 +21,8 @@ struct SendView: View {
     private var portNumber: Int { Int(port) ?? 8443 }
     private var isPaired: Bool { !fingerprint.isEmpty }
     private var options: SendOptions {
-        SendOptions(convertHEIC: convertHEIC, jpegQuality: jpegQuality, stripLocation: stripLocation)
+        SendOptions(convertHEIC: convertHEIC, jpegQuality: jpegQuality, stripLocation: stripLocation,
+                    limitSize: limitSize, maxMB: maxMB)
     }
 
     var body: some View {
@@ -65,6 +68,18 @@ struct SendView: View {
                         Toggle("Retirer la localisation (GPS)", isOn: $stripLocation)
                     }
                     Text("Les vidéos ne sont jamais modifiées. Un JPG pèse en général 1,5 à 2 fois plus qu'un HEIC.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+
+                Section("Limite de taille des images") {
+                    Toggle("Réduire les images trop lourdes", isOn: $limitSize)
+                    if limitSize {
+                        Stepper(value: $maxMB, in: 1...50, step: 0.5) {
+                            Text("Taille max : \(String(format: "%.1f", maxMB)) Mo")
+                        }
+                    }
+                    Text("Seules les images plus lourdes que la limite sont recompressées : la résolution reste identique, seule la qualité baisse, jusqu'à approcher la limite sans la dépasser. Les images plus légères ne sont pas touchées. Un fichier réduit est toujours envoyé en JPG.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
