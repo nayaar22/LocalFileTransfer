@@ -101,7 +101,8 @@ final class TransferModel: ObservableObject {
 
     // MARK: - Envoi (photos / vidéos)
 
-    func send(items: [PhotosPickerItem], host: String, port: Int, token: String, fingerprint: String) async {
+    func send(items: [PhotosPickerItem], host: String, port: Int, token: String,
+              fingerprint: String, options: SendOptions = SendOptions()) async {
         guard !items.isEmpty else { return }
         begin()
         defer { end() }
@@ -122,7 +123,17 @@ final class TransferModel: ObservableObject {
                     throw UploadError.unreadable
                 }
                 defer { try? FileManager.default.removeItem(at: file.url.deletingLastPathComponent()) }
-                try await uploader.upload(fileURL: file.url, host: host, port: port, token: token)
+                var uploadURL = file.url
+                var converted: URL?
+                if options.convertHEIC,
+                   let jpg = try ImageConverter.jpegCopyIfHEIC(of: file.url, options: options) {
+                    uploadURL = jpg
+                    converted = jpg
+                }
+                defer {
+                    if let c = converted { try? FileManager.default.removeItem(at: c.deletingLastPathComponent()) }
+                }
+                try await uploader.upload(fileURL: uploadURL, host: host, port: port, token: token)
                 ok += 1
             } catch {
                 failed += 1
@@ -135,7 +146,8 @@ final class TransferModel: ObservableObject {
 
     // MARK: - Envoi (fichiers de tout type)
 
-    func sendFiles(urls: [URL], host: String, port: Int, token: String, fingerprint: String) async {
+    func sendFiles(urls: [URL], host: String, port: Int, token: String,
+                   fingerprint: String, options: SendOptions = SendOptions()) async {
         guard !urls.isEmpty else { return }
         begin()
         defer { end() }
@@ -156,7 +168,17 @@ final class TransferModel: ObservableObject {
             do {
                 let isDir = (try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory ?? false
                 if isDir { throw UploadError.folder }
-                try await uploader.upload(fileURL: url, host: host, port: port, token: token)
+                var uploadURL = url
+                var converted: URL?
+                if options.convertHEIC,
+                   let jpg = try ImageConverter.jpegCopyIfHEIC(of: url, options: options) {
+                    uploadURL = jpg
+                    converted = jpg
+                }
+                defer {
+                    if let c = converted { try? FileManager.default.removeItem(at: c.deletingLastPathComponent()) }
+                }
+                try await uploader.upload(fileURL: uploadURL, host: host, port: port, token: token)
                 ok += 1
             } catch {
                 failed += 1

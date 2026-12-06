@@ -9,11 +9,18 @@ struct SendView: View {
     @AppStorage("token") private var token = ""
     @AppStorage("fingerprint") private var fingerprint = ""
 
+    @AppStorage("convertHEIC") private var convertHEIC = true
+    @AppStorage("jpegQuality") private var jpegQuality = 0.9
+    @AppStorage("stripLocation") private var stripLocation = false
+
     @State private var selection: [PhotosPickerItem] = []
     @State private var showImporter = false
 
     private var portNumber: Int { Int(port) ?? 8443 }
     private var isPaired: Bool { !fingerprint.isEmpty }
+    private var options: SendOptions {
+        SendOptions(convertHEIC: convertHEIC, jpegQuality: jpegQuality, stripLocation: stripLocation)
+    }
 
     var body: some View {
         NavigationStack {
@@ -37,7 +44,8 @@ struct SendView: View {
                             let items = selection
                             Task {
                                 await model.send(items: items, host: host, port: portNumber,
-                                                 token: token, fingerprint: fingerprint)
+                                                 token: token, fingerprint: fingerprint,
+                                                 options: options)
                                 selection = []
                             }
                         } label: {
@@ -45,6 +53,20 @@ struct SendView: View {
                         }
                         .disabled(!isPaired || model.isBusy)
                     }
+                }
+
+                Section("Conversion des photos") {
+                    Toggle("Convertir HEIC → JPG avant l'envoi", isOn: $convertHEIC)
+                    if convertHEIC {
+                        VStack(alignment: .leading) {
+                            Text("Qualité JPEG : \(Int(jpegQuality * 100)) %")
+                            Slider(value: $jpegQuality, in: 0.7...1.0, step: 0.05)
+                        }
+                        Toggle("Retirer la localisation (GPS)", isOn: $stripLocation)
+                    }
+                    Text("Les vidéos ne sont jamais modifiées. Un JPG pèse en général 1,5 à 2 fois plus qu'un HEIC.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
                 }
 
                 Section("Fichiers (tous types)") {
@@ -69,7 +91,8 @@ struct SendView: View {
                 if case .success(let urls) = result, !urls.isEmpty {
                     Task {
                         await model.sendFiles(urls: urls, host: host, port: portNumber,
-                                              token: token, fingerprint: fingerprint)
+                                              token: token, fingerprint: fingerprint,
+                                              options: options)
                     }
                 }
             }
