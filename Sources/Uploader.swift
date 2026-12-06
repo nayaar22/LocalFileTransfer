@@ -7,15 +7,25 @@ enum UploadError: LocalizedError {
     case locked
     case server(Int)
     case unreadable
+    case photosDenied
+    case folder
 
     var errorDescription: String? {
         switch self {
         case .badToken: return "Code d'accès refusé par le PC."
         case .locked: return "PC verrouillé après trop d'essais ratés (10 min)."
-        case .server(let c): return "Erreur du PC (code \(c))."
+        case .server(let c): return c == 404 ? "Fichier introuvable sur le PC." : "Erreur du PC (code \(c))."
         case .unreadable: return "Impossible de lire ce fichier."
+        case .photosDenied: return "Accès à Photos refusé."
+        case .folder: return "Les dossiers ne sont pas pris en charge (mets-les dans un .zip)."
         }
     }
+}
+
+struct RemoteFile: Codable, Identifiable, Hashable {
+    let name: String
+    let size: Int64
+    var id: String { name }
 }
 
 /// Client HTTPS qui n'accepte QUE le certificat dont l'empreinte SHA-256 a été validée à l'association.
@@ -40,6 +50,15 @@ final class Uploader: NSObject, URLSessionTaskDelegate {
               let cert = chain.first else { return nil }
         let data = SecCertificateCopyData(cert) as Data
         return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+
+    static func check(status: Int) throws {
+        switch status {
+        case 200: return
+        case 401: throw UploadError.badToken
+        case 429: throw UploadError.locked
+        default: throw UploadError.server(status)
+        }
     }
 
     // Vérification du certificat du PC
@@ -91,7 +110,16 @@ final class Uploader: NSObject, URLSessionTaskDelegate {
         var req = URLRequest(url: try url(host, port, "/check"))
         req.setValue(token, forHTTPHeaderField: "X-Token")
         let (_, resp) = try await session.data(for: req)
-        try Uploader.validate(resp)
+        try Uploader.check(status: (resp as? HTTPURLResponse)?.statusCode ?? 0)
+    }
+
+    /// Liste des fichiers que le PC met à disposition de l'iPhone.
+    func listFiles(host: String, port: Int, token: String) async throws -> [RemoteFile] {
+        var req = URLRequest(url: try url(host, port, "/list"))
+        req.setValue(token, forHTTPHeaderField: "X-Token")
+        let (data, resp) = try await session.data(for: req)
+        try Uploader.check(status: (resp as? HTTPURLResponse)?.statusCode ?? 0)
+        return try JSONDecoder().decode([RemoteFile].self, from: data)
     }
 
     func upload(fileURL: URL, host: String, port: Int, token: String) async throws {
@@ -103,16 +131,6 @@ final class Uploader: NSObject, URLSessionTaskDelegate {
                      forHTTPHeaderField: "X-Filename")
         req.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
         let (_, resp) = try await session.upload(for: req, fromFile: fileURL)
-        try Uploader.validate(resp)
-    }
-
-    private static func validate(_ resp: URLResponse) throws {
-        guard let http = resp as? HTTPURLResponse else { throw URLError(.badServerResponse) }
-        switch http.statusCode {
-        case 200: return
-        case 401: throw UploadError.badToken
-        case 429: throw UploadError.locked
-        default: throw UploadError.server(http.statusCode)
-        }
+        try Uploader.check(status: (resp as? HTTPURLResponse)?.statusCode ?? 0)
     }
 }
