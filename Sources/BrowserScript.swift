@@ -32,18 +32,38 @@ enum BrowserScript {
     }
     return out;
   }
+  /* Ma propre caméra virtuelle (source cachée + aperçu de soi) n'est jamais proposée. */
+  function isVirtualCam(v) {
+    try {
+      if (v.hasAttribute && v.hasAttribute('data-vcam')) { return true; }
+      var raw = document.documentElement.getAttribute('data-vcam-ids') || '';
+      if (!raw) { return false; }
+      var list = raw.split(','), s = v.srcObject;
+      if (s) {
+        if (s.id && list.indexOf(s.id) >= 0) { return true; }
+        var tr = s.getTracks ? s.getTracks() : [];
+        for (var i = 0; i < tr.length; i++) { if (list.indexOf(tr[i].id) >= 0) { return true; } }
+      }
+    } catch (e) {}
+    return false;
+  }
   function usable(v) {
-    return !v.__pcClone && v.videoWidth >= 160 && v.videoHeight >= 90 && v.readyState >= 2;
+    return !v.__pcClone && v.videoWidth >= 160 && v.videoHeight >= 90 && v.readyState >= 2 && !isVirtualCam(v);
+  }
+  /* Surface réellement visible à l'écran : la vidéo de l'interlocuteur est en général la plus grande. */
+  function onScreenArea(v) {
+    var r = v.getBoundingClientRect();
+    var w = Math.max(0, Math.min(r.right, window.innerWidth) - Math.max(r.left, 0));
+    var h = Math.max(0, Math.min(r.bottom, window.innerHeight) - Math.max(r.top, 0));
+    return w * h;
+  }
+  function score(v) { return onScreenArea(v) * (v.paused ? 0.5 : 1) + (v.videoWidth * v.videoHeight) / 1000; }
+  function candidates() {
+    return collectVideos(document, []).filter(usable).sort(function (a, b) { return score(b) - score(a); });
   }
   function pickVideo() {
-    var vids = collectVideos(document, []), best = null, bs = -1;
-    for (var i = 0; i < vids.length; i++) {
-      var v = vids[i];
-      if (!usable(v)) { continue; }
-      var s = (v.paused ? 0 : 1e9) + v.videoWidth * v.videoHeight;
-      if (s > bs) { bs = s; best = v; }
-    }
-    return best;
+    var c = candidates();
+    return c.length ? c[0] : null;
   }
 
   /* ---------- petit message ---------- */
@@ -173,6 +193,18 @@ enum BrowserScript {
     b.addEventListener('click', function (e) { e.stopPropagation(); fn(); });
     bar.appendChild(b);
   }
+  /* Si la mauvaise vidéo est choisie : passe à la suivante. */
+  function cycleSource() {
+    var c = candidates();
+    if (c.length < 2) { toast('Une seule vidéo détectée'); return; }
+    var idx = c.indexOf(S.src);
+    var n = (idx + 1) % c.length;
+    S.src = c[n];
+    S.ratio = S.src.videoWidth / S.src.videoHeight;
+    attachMedia(S.src);
+    applySize();
+    toast('Vidéo ' + (n + 1) + '/' + c.length);
+  }
   function toggleFit() {
     if (!S.fitted) { S.prevWidth = S.width; S.width = 99999; S.fitted = true; applySize(); S.viewer.style.left = '4px'; S.viewer.style.top = '4px'; }
     else { S.width = S.prevWidth || 360; S.fitted = false; applySize(); }
@@ -183,6 +215,7 @@ enum BrowserScript {
       justifyContent: 'flex-end', pointerEvents: 'none'
     });
     var holder = mk('div', { display: 'flex', pointerEvents: 'auto' });
+    addButton(holder, '↻', cycleSource);
     addButton(holder, '⤢', toggleFit);
     addButton(holder, 'PiP', startPiP);
     addButton(holder, '✕', function () { closeViewer(); });

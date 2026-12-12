@@ -45,6 +45,7 @@ enum VirtualCamScript {
             v.loop = true;
             v.playsInline = true;
             v.setAttribute('playsinline', '');
+            v.setAttribute('data-vcam', '1');          // repère : jamais proposée par le lecteur plein cadre
             v.style.cssText = 'position:fixed;left:0;bottom:0;width:2px;height:2px;opacity:0.01;pointer-events:none;';
             v.src = URL.createObjectURL(new Blob(parts, { type: 'video/mp4' }));
             parts = [];
@@ -111,6 +112,24 @@ enum VirtualCamScript {
     ctx.restore();
   }
 
+  /* Repère les flux/pistes de la caméra virtuelle (lisible par le lecteur plein cadre). */
+  function markIds(list) {
+    try {
+      var root = document.documentElement;
+      var cur = root.getAttribute('data-vcam-ids');
+      root.setAttribute('data-vcam-ids', (cur ? cur + ',' : '') + list.join(','));
+    } catch (e) {}
+  }
+  function markStream(stream) {
+    var ids = [stream.id];
+    if (stream.getTracks) { stream.getTracks().forEach(function (t) { ids.push(t.id); }); }
+    markIds(ids);
+    if (stream.clone) {
+      var sc = stream.clone.bind(stream);
+      define(stream, 'clone', function () { var c = sc(); markStream(c); return c; });
+    }
+  }
+
   /* ---------- fabrication du faux flux caméra ---------- */
   function pick(c) {
     if (!c) { return 0; }
@@ -151,7 +170,12 @@ enum VirtualCamScript {
 
     var stream = canvas.captureStream(fps);
     var vt = stream.getVideoTracks()[0];
+    markStream(stream);
     if (vt) {
+      if (vt.clone) {
+        var tc = vt.clone.bind(vt);
+        define(vt, 'clone', function () { var c = tc(); markIds([c.id]); return c; });
+      }
       define(vt, 'label', CFG.label);
       define(vt, 'getSettings', function () {
         return { width: tw, height: th, frameRate: fps, aspectRatio: tw / th, facingMode: 'user',
