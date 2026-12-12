@@ -10,6 +10,8 @@ struct WebContainer: UIViewRepresentable {
 struct BrowserView: View {
     @StateObject private var model = BrowserModel()
     @FocusState private var addressFocused: Bool
+    @AppStorage("vcamEnabled") private var vcamOn = false
+    @State private var showVCam = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -30,6 +32,17 @@ struct BrowserView: View {
                 if model.isLoading {
                     ProgressView()
                 }
+                if vcamOn {
+                    Button { showVCam = true } label: {
+                        Label("Cam. virtuelle", systemImage: "film")
+                            .font(.caption.bold())
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 6)
+                            .background(Color.orange.opacity(0.9))
+                            .foregroundStyle(.white)
+                            .clipShape(Capsule())
+                    }
+                }
             }
             .padding(.horizontal)
             .padding(.vertical, 6)
@@ -44,6 +57,9 @@ struct BrowserView: View {
                 Button { model.webView.reload() } label: { Image(systemName: "arrow.clockwise") }
                 Spacer()
                 Menu {
+                    Button { showVCam = true } label: {
+                        Label("Caméra virtuelle…", systemImage: "film")
+                    }
                     Toggle("Version ordinateur", isOn: Binding(
                         get: { model.desktopMode },
                         set: { model.setDesktop($0) }))
@@ -59,5 +75,8 @@ struct BrowserView: View {
             .padding(.vertical, 8)
         }
         .onAppear { model.startIfNeeded() }
+        .sheet(isPresented: $showVCam, onDismiss: { model.applyVirtualCamIfChanged() }) {
+            VirtualCameraView(model: model)
+        }
     }
 }

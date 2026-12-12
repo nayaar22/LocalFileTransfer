@@ -1,9 +1,11 @@
 import SwiftUI
 import WebKit
+import PhotosUI
 import AVFoundation
 
-final class BrowserModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDelegate {
+final class BrowserModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
     let webView: WKWebView
+    private let userContent: WKUserContentController
 
     @Published var addressText = ""
     @Published var canGoBack = false
@@ -11,8 +13,15 @@ final class BrowserModel: NSObject, ObservableObject, WKNavigationDelegate, WKUI
     @Published var isLoading = false
     @Published var desktopMode = UserDefaults.standard.bool(forKey: "desktopMode")
 
+    // Caméra virtuelle
+    @Published var vcamBusy = false
+    @Published var vcamProgress = 0.0
+    @Published var vcamInfo = ""
+
     private var observers: [NSKeyValueObservation] = []
     private var started = false
+    private var appliedKey = ""
+    private var streaming = false
 
     private static let desktopUA =
         "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Safari/605.1.15"
@@ -22,12 +31,9 @@ final class BrowserModel: NSObject, ObservableObject, WKNavigationDelegate, WKUI
         cfg.allowsInlineMediaPlayback = true
         cfg.allowsPictureInPictureMediaPlayback = true
         cfg.mediaTypesRequiringUserActionForPlayback = []
-        // Le lecteur "plein cadre" est injecté dans toutes les pages et tous les cadres (iframes).
-        let script = WKUserScript(source: BrowserScript.source,
-                                  injectionTime: .atDocumentEnd,
-                                  forMainFrameOnly: false,
-                                  in: .defaultClient)
-        cfg.userContentController.addUserScript(script)
+        let uc = WKUserContentController()
+        cfg.userContentController = uc
+        userContent = uc
 
         webView = WKWebView(frame: .zero, configuration: cfg)
         super.init()
@@ -36,6 +42,8 @@ final class BrowserModel: NSObject, ObservableObject, WKNavigationDelegate, WKUI
         webView.allowsBackForwardNavigationGestures = true
         webView.customUserAgent = desktopMode ? Self.desktopUA : nil
 
+        userContent.add(self, name: VCamConfig.handlerName)
+        rebuildScripts()
         try? AVAudioSession.sharedInstance().setCategory(.playback)
 
         observers = [
@@ -56,7 +64,103 @@ final class BrowserModel: NSObject, ObservableObject, WKNavigationDelegate, WKUI
                 DispatchQueue.main.async { if let u = u { self?.addressText = u } }
             }
         ]
+        Task { @MainActor in self.vcamInfo = await VCamStore.describe() }
     }
+
+    // MARK: - Scripts injectés
+
+    private func rebuildScripts() {
+        userContent.removeAllUserScripts()
+        // Lecteur "plein cadre" (monde isolé, après chargement)
+        userContent.addUserScript(WKUserScript(source: BrowserScript.source,
+                                               injectionTime: .atDocumentEnd,
+                                               forMainFrameOnly: false,
+                                               in: .defaultClient))
+        // Caméra virtuelle (monde de la page, avant le script du site)
+        let state = VCamConfig.current()
+        if state.enabled {
+            userContent.addUserScript(WKUserScript(source: VirtualCamScript.source(config: state.config),
+                                                   injectionTime: .atDocumentStart,
+                                                   forMainFrameOnly: false,
+                                                   in: .page))
+        }
+        appliedKey = (state.enabled ? "on" : "off") + state.config.key
+    }
+
+    /// À appeler quand les réglages de la caméra virtuelle ont pu changer.
+    func applyVirtualCamIfChanged() {
+        let state = VCamConfig.current()
+        let key = (state.enabled ? "on" : "off") + state.config.key
+        guard key != appliedKey else { return }
+        rebuildScripts()
+        if webView.url != nil { webView.reload() }
+    }
+
+    // MARK: - Envoi de la vidéo à la page (par morceaux)
+
+    func userContentController(_ userContentController: WKUserContentController,
+                               didReceive message: WKScriptMessage) {
+        guard message.name == VCamConfig.handlerName,
+              VCamConfig.current().enabled, !streaming else { return }
+        let frame = message.frameInfo
+        Task { @MainActor in await self.streamVideo(to: frame) }
+    }
+
+    @MainActor
+    private func streamVideo(to frame: WKFrameInfo) async {
+        guard let handle = try? FileHandle(forReadingFrom: VCamStore.fileURL) else { return }
+        streaming = true
+        defer {
+            streaming = false
+            try? handle.close()
+        }
+        let chunk = 512 * 1024
+        var index = 0
+        while true {
+            let data = handle.readData(ofLength: chunk)
+            let last = data.count < chunk
+            do {
+                _ = try await webView.callAsyncJavaScript(
+                    "window[fn](i, d, l); return 1;",
+                    arguments: ["fn": VCamConfig.callbackName, "i": index,
+                                "d": data.base64EncodedString(), "l": last],
+                    in: frame,
+                    contentWorld: .page)
+            } catch {
+                break   // la page a changé : on arrête
+            }
+            index += 1
+            if last { break }
+        }
+    }
+
+    @MainActor
+    func importVideo(_ item: PhotosPickerItem, quality: Int) async {
+        vcamBusy = true
+        vcamProgress = 0
+        defer { vcamBusy = false }
+        do {
+            guard let picked = try await item.loadTransferable(type: PickedFile.self) else {
+                throw UploadError.unreadable
+            }
+            defer { try? FileManager.default.removeItem(at: picked.url.deletingLastPathComponent()) }
+            try await VCamStore.export(source: picked.url, height: quality) { [weak self] p in
+                Task { @MainActor in self?.vcamProgress = p }
+            }
+            vcamInfo = await VCamStore.describe()
+        } catch {
+            vcamInfo = "Échec : \(error.localizedDescription)"
+        }
+    }
+
+    @MainActor
+    func removeVideo() {
+        VCamStore.remove()
+        UserDefaults.standard.set(false, forKey: "vcamEnabled")
+        vcamInfo = "Aucune vidéo choisie."
+    }
+
+    // MARK: - Navigation
 
     func startIfNeeded() {
         guard !started else { return }
@@ -115,7 +219,6 @@ final class BrowserModel: NSObject, ObservableObject, WKNavigationDelegate, WKUI
 
     // MARK: - WKUIDelegate
 
-    /// Les liens qui s'ouvrent dans un nouvel onglet s'ouvrent dans la même vue.
     func webView(_ webView: WKWebView,
                  createWebViewWith configuration: WKWebViewConfiguration,
                  for navigationAction: WKNavigationAction,
@@ -126,7 +229,6 @@ final class BrowserModel: NSObject, ObservableObject, WKNavigationDelegate, WKUI
         return nil
     }
 
-    /// Caméra / micro : l'iPhone demande toujours l'autorisation avant.
     func webView(_ webView: WKWebView,
                  requestMediaCapturePermissionFor origin: WKSecurityOrigin,
                  initiatedByFrame frame: WKFrameInfo,
