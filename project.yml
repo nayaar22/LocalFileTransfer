@@ -6,8 +6,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "2.2"
-    CURRENT_PROJECT_VERSION: "4"
+    MARKETING_VERSION: "3.0"
+    CURRENT_PROJECT_VERSION: "5"
 targets:
   PhoneToPC:
     type: application
@@ -26,8 +26,15 @@ targets:
         NSPhotoLibraryAddUsageDescription: "Enregistrer dans Photos les images et vidéos reçues depuis ton PC."
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
+          NSAllowsArbitraryLoadsInWebContent: true
+        UIBackgroundModes:
+          - audio
+        NSCameraUsageDescription: "Permettre aux sites web visités dans le navigateur d'utiliser la caméra (avec ton accord)."
+        NSMicrophoneUsageDescription: "Permettre aux sites web visités dans le navigateur d'utiliser le micro (avec ton accord)."
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.perso.phonetopc

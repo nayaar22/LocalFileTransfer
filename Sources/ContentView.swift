@@ -9,6 +9,8 @@ struct ContentView: View {
                 .tabItem { Label("Envoyer", systemImage: "arrow.up.circle.fill") }
             ReceiveView()
                 .tabItem { Label("Recevoir", systemImage: "arrow.down.circle.fill") }
+            BrowserView()
+                .tabItem { Label("Navigateur", systemImage: "safari") }
             SettingsView()
                 .tabItem { Label("Réglages", systemImage: "gearshape.fill") }
         }
