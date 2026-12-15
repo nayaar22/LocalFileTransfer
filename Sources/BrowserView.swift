@@ -7,11 +7,38 @@ struct WebContainer: UIViewRepresentable {
     func updateUIView(_ uiView: WKWebView, context: Context) {}
 }
 
+/// Bouton de téléchargement avec le nombre de médias détectés.
+struct DownloadButton: View {
+    @ObservedObject var manager: DownloadManager
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            ZStack(alignment: .topTrailing) {
+                Image(systemName: "arrow.down.circle")
+                    .font(.title3)
+                    .padding(4)
+                let n = manager.candidates.filter { !$0.drm }.count
+                if n > 0 {
+                    Text("\(min(n, 99))")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 4)
+                        .background(Color.red)
+                        .clipShape(Capsule())
+                }
+            }
+        }
+    }
+}
+
 struct BrowserView: View {
     @StateObject private var model = BrowserModel()
     @FocusState private var addressFocused: Bool
     @AppStorage("vcamEnabled") private var vcamOn = false
     @State private var showVCam = false
+    @State private var showDownloads = false
+    @State private var showPanel = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -32,13 +59,14 @@ struct BrowserView: View {
                 if model.isLoading {
                     ProgressView()
                 }
+                DownloadButton(manager: model.downloads) { showDownloads = true }
                 if vcamOn {
-                    Button { showVCam = true } label: {
+                    Button { showPanel.toggle() } label: {
                         Label("Cam. virtuelle", systemImage: "film")
                             .font(.caption.bold())
                             .padding(.horizontal, 8)
                             .padding(.vertical, 6)
-                            .background(Color.orange.opacity(0.9))
+                            .background(showPanel ? Color.orange : Color.orange.opacity(0.75))
                             .foregroundStyle(.white)
                             .clipShape(Capsule())
                     }
@@ -48,6 +76,11 @@ struct BrowserView: View {
             .padding(.vertical, 6)
 
             WebContainer(webView: model.webView)
+                .overlay(alignment: .bottom) {
+                    if showPanel && vcamOn {
+                        VCamPanel(model: model).padding(.bottom, 6)
+                    }
+                }
 
             HStack(spacing: 28) {
                 Button { model.webView.goBack() } label: { Image(systemName: "chevron.left") }
@@ -57,6 +90,9 @@ struct BrowserView: View {
                 Button { model.webView.reload() } label: { Image(systemName: "arrow.clockwise") }
                 Spacer()
                 Menu {
+                    Button { showDownloads = true } label: {
+                        Label("Téléchargeur…", systemImage: "arrow.down.circle")
+                    }
                     Button { showVCam = true } label: {
                         Label("Caméra virtuelle…", systemImage: "film")
                     }
@@ -75,8 +111,15 @@ struct BrowserView: View {
             .padding(.vertical, 8)
         }
         .onAppear { model.startIfNeeded() }
+        .onChange(of: showPanel) { _, on in
+            if on { model.startVCamPolling() } else { model.stopVCamPolling() }
+        }
+        .onDisappear { model.stopVCamPolling() }
         .sheet(isPresented: $showVCam, onDismiss: { model.applyVirtualCamIfChanged() }) {
             VirtualCameraView(model: model)
+        }
+        .sheet(isPresented: $showDownloads, onDismiss: { model.applyVirtualCamIfChanged() }) {
+            DownloadsView(manager: model.downloads)
         }
     }
 }

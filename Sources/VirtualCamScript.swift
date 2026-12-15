@@ -42,7 +42,7 @@ enum VirtualCamScript {
             clearTimeout(timer);
             var v = document.createElement('video');
             v.muted = (CFG.audio !== 'video');
-            v.loop = true;
+            v.loop = (CFG.loop !== false);
             v.playsInline = true;
             v.setAttribute('playsinline', '');
             v.setAttribute('data-vcam', '1');          // repère : jamais proposée par le lecteur plein cadre
@@ -52,6 +52,7 @@ enum VirtualCamScript {
             document.documentElement.appendChild(v);
             var p = v.play();
             if (p && p.catch) { p.catch(function () { v.muted = true; try { v.play(); } catch (e) {} }); }
+            vidEl = v;
             resolve(v);
           }
         } catch (e) { clearTimeout(timer); reject(e); }
@@ -130,6 +131,33 @@ enum VirtualCamScript {
     }
   }
 
+  /* ---------- cadrage (modifiable en direct depuis l'app et l'aperçu) ---------- */
+  var T = { fit: CFG.fit === 'fill' ? 'fill' : 'fit', zoom: Number(CFG.zoom) || 1, x: Number(CFG.x) || 0, y: Number(CFG.y) || 0 };
+  var vidEl = null, outW = 1280, outH = 720, pv = null;
+  function clampT() {
+    T.zoom = Math.max(0.1, Math.min(5, T.zoom));
+    T.x = Math.max(-1.5, Math.min(1.5, T.x));
+    T.y = Math.max(-1.5, Math.min(1.5, T.y));
+  }
+  function renderFrame(ctx, w, h) {
+    ctx.fillStyle = '#000000';
+    ctx.fillRect(0, 0, w, h);
+    var v = vidEl;
+    if (v && v.videoWidth) {
+      var sc = (T.fit === 'fill' ? Math.max(w / v.videoWidth, h / v.videoHeight)
+                                 : Math.min(w / v.videoWidth, h / v.videoHeight)) * T.zoom;
+      var dw = v.videoWidth * sc, dh = v.videoHeight * sc;
+      ctx.save();
+      if (CFG.mirror) { ctx.translate(w, 0); ctx.scale(-1, 1); }
+      ctx.drawImage(v, w / 2 + T.x * w - dw / 2, h / 2 + T.y * h - dh / 2, dw, dh);
+      ctx.restore();
+    }
+    drawBanner(ctx, w, h);                      // toujours présent
+  }
+  function notify() {
+    try { window.webkit.messageHandlers[CFG.handler].postMessage({ cmd: 'state', zoom: T.zoom, x: T.x, y: T.y, fit: T.fit }); } catch (e) {}
+  }
+
   /* ---------- fabrication du faux flux caméra ---------- */
   function pick(c) {
     if (!c) { return 0; }
@@ -152,19 +180,8 @@ enum VirtualCamScript {
     canvas.width = tw; canvas.height = th;
     var ctx = canvas.getContext('2d');
 
-    function draw() {
-      ctx.fillStyle = '#000000';
-      ctx.fillRect(0, 0, tw, th);
-      if (v.videoWidth) {
-        var s = Math.min(tw / v.videoWidth, th / v.videoHeight);
-        var dw = v.videoWidth * s, dh = v.videoHeight * s;
-        ctx.save();
-        if (CFG.mirror) { ctx.translate(tw, 0); ctx.scale(-1, 1); }
-        ctx.drawImage(v, (tw - dw) / 2, (th - dh) / 2, dw, dh);
-        ctx.restore();
-      }
-      drawBanner(ctx, tw, th);                  // toujours présent
-    }
+    outW = tw; outH = th;
+    function draw() { renderFrame(ctx, tw, th); }
     draw();
     var timer = setInterval(draw, Math.round(1000 / fps));
 
@@ -209,6 +226,63 @@ enum VirtualCamScript {
     }
     return Promise.resolve();
   }
+
+  /* ---------- aperçu flottant : glisser = déplacer, pincer = zoomer ---------- */
+  function setPreview(on) {
+    if (!on) { if (pv) { clearInterval(pv.timer); if (pv.el.parentNode) { pv.el.parentNode.removeChild(pv.el); } pv = null; } return; }
+    if (pv) { return; }
+    var el = document.createElement('canvas'), pw = 170;
+    function fit() { var ph = Math.round(pw * outH / outW); el.style.height = ph + 'px'; el.width = pw * 2; el.height = ph * 2; return ph; }
+    el.style.cssText = 'position:fixed;left:8px;top:70px;width:' + pw + 'px;z-index:2147483647;border:2px solid #ff9500;' +
+                       'border-radius:8px;background:#000;touch-action:none;box-shadow:0 4px 16px rgba(0,0,0,.5);';
+    var ph = fit(), pts = {}, d0 = 1, z0 = 1, ratio = outW / outH;
+    var cx = el.getContext('2d');
+    var timer = setInterval(function () {
+      if (Math.abs(outW / outH - ratio) > 0.01) { ratio = outW / outH; ph = fit(); }
+      renderFrame(cx, el.width, el.height);
+    }, 100);
+    function count() { return Object.keys(pts).length; }
+    function dist() { var k = Object.keys(pts), a = pts[k[0]], b = pts[k[1]]; return Math.sqrt((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y)) || 1; }
+    el.addEventListener('pointerdown', function (e) {
+      try { el.setPointerCapture(e.pointerId); } catch (x) {}
+      pts[e.pointerId] = { x: e.clientX, y: e.clientY };
+      if (count() === 2) { d0 = dist(); z0 = T.zoom; }
+      e.preventDefault();
+    });
+    el.addEventListener('pointermove', function (e) {
+      var q = pts[e.pointerId]; if (!q) { return; }
+      var dx = e.clientX - q.x, dy = e.clientY - q.y; q.x = e.clientX; q.y = e.clientY;
+      if (count() === 1) { T.x += dx / pw; T.y += dy / ph; } else if (count() >= 2) { T.zoom = z0 * dist() / d0; }
+      clampT(); notify(); e.preventDefault();
+    });
+    function up(e) { delete pts[e.pointerId]; }
+    el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
+    document.documentElement.appendChild(el);
+    pv = { el: el, timer: timer };
+  }
+
+  /* ---------- API de contrôle (appelée par l'app) ---------- */
+  function playEl() { if (vidEl) { var p = vidEl.play(); if (p && p.catch) { p.catch(function () {}); } } }
+  var api = {
+    state: function () {
+      var v = vidEl;
+      return { ready: !!v, t: v ? v.currentTime : 0, d: (v && isFinite(v.duration)) ? v.duration : 0, paused: v ? v.paused : true,
+               loop: v ? v.loop : (CFG.loop !== false), zoom: T.zoom, x: T.x, y: T.y, fit: T.fit, preview: !!pv };
+    },
+    restart: function () { if (vidEl) { vidEl.currentTime = 0; playEl(); } },
+    toggle: function () { if (!vidEl) { return; } if (vidEl.paused) { playEl(); } else { vidEl.pause(); } },
+    seek: function (t) { if (vidEl && isFinite(t)) { vidEl.currentTime = Math.max(0, Math.min(Number(t), vidEl.duration || Number(t))); } },
+    setLoop: function (b) { CFG.loop = !!b; if (vidEl) { vidEl.loop = !!b; } },
+    set: function (o) {
+      if (o.fit) { T.fit = o.fit === 'fill' ? 'fill' : 'fit'; }
+      if (typeof o.zoom === 'number') { T.zoom = o.zoom; }
+      if (typeof o.x === 'number') { T.x = o.x; }
+      if (typeof o.y === 'number') { T.y = o.y; }
+      clampT();
+    },
+    preview: function (on) { setPreview(!!on); }
+  };
+  try { Object.defineProperty(window, CFG.api, { value: api, configurable: true }); } catch (e) { window[CFG.api] = api; }
 
   /* ---------- remplacement des fonctions du navigateur ---------- */
   define(md, 'getUserMedia', function (constraints) {

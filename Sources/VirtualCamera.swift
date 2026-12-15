@@ -10,15 +10,23 @@ enum VCamError: LocalizedError {
 struct VCamConfig: Codable {
     var handler: String
     var fn: String
+    var api: String
     var text: String
     var corner: String
     var mirror: Bool
     var audio: String
     var label: String
+    // Cadrage et lecture : modifiables en direct (ne déclenchent pas de rechargement de la page)
+    var fit: String
+    var zoom: Double
+    var x: Double
+    var y: Double
+    var loop: Bool
 
     // Noms aléatoires à chaque lancement : une page web ne peut pas les deviner.
     static let handlerName = "vc_" + UUID().uuidString.replacingOccurrences(of: "-", with: "")
     static let callbackName = "__vc_" + UUID().uuidString.replacingOccurrences(of: "-", with: "")
+    static let apiName = "__va_" + UUID().uuidString.replacingOccurrences(of: "-", with: "")
     static let defaultText = "Vidéo enregistrée"
 
     /// Le bandeau ne peut pas être supprimé : un texte vide revient au texte par défaut.
@@ -32,16 +40,24 @@ struct VCamConfig: Codable {
         let enabled = d.bool(forKey: "vcamEnabled") && VCamStore.hasVideo
         let cfg = VCamConfig(handler: handlerName,
                              fn: callbackName,
+                             api: apiName,
                              text: sanitize(d.string(forKey: "vcamText") ?? ""),
                              corner: d.string(forKey: "vcamCorner") ?? "tl",
                              mirror: d.bool(forKey: "vcamMirror"),
                              audio: d.string(forKey: "vcamAudio") ?? "mic",
-                             label: "Caméra virtuelle")
+                             label: "Caméra virtuelle",
+                             fit: d.string(forKey: "vcamFit") ?? "fit",
+                             zoom: d.object(forKey: "vcamZoom") as? Double ?? 1.0,
+                             x: d.object(forKey: "vcamX") as? Double ?? 0.0,
+                             y: d.object(forKey: "vcamY") as? Double ?? 0.0,
+                             loop: d.object(forKey: "vcamLoop") as? Bool ?? true)
         return (enabled, cfg)
     }
 
+    /// Clé des réglages "statiques" : si elle change, la page doit être rechargée.
+    /// (le cadrage et la lecture sont réglés en direct et n'en font pas partie)
     var key: String {
-        (try? JSONEncoder().encode(self)).flatMap { String(data: $0, encoding: .utf8) } ?? ""
+        [handler, fn, api, text, corner, String(mirror), audio, label].joined(separator: "|")
     }
 }
 

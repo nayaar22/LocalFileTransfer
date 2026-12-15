@@ -18,6 +18,38 @@ final class BrowserModel: NSObject, ObservableObject, WKNavigationDelegate, WKUI
     @Published var vcamProgress = 0.0
     @Published var vcamInfo = ""
 
+    // Contrôles de la caméra virtuelle (état lu dans la page)
+    struct VCamState: Equatable {
+        var ready = false
+        var t = 0.0
+        var d = 0.0
+        var paused = true
+        var loop = true
+        var zoom = 1.0
+        var x = 0.0
+        var y = 0.0
+        var fit = "fit"
+        var preview = false
+    }
+    @Published var vcamState: VCamState = {
+        let d = UserDefaults.standard
+        var s = VCamState()
+        s.fit = d.string(forKey: "vcamFit") ?? "fit"
+        s.zoom = d.object(forKey: "vcamZoom") as? Double ?? 1
+        s.x = d.object(forKey: "vcamX") as? Double ?? 0
+        s.y = d.object(forKey: "vcamY") as? Double ?? 0
+        s.loop = d.object(forKey: "vcamLoop") as? Bool ?? true
+        return s
+    }()
+    @Published var vcamSeeking = false
+    var vcamSeekValue = 0.0
+    private var vcamFrame: WKFrameInfo?
+    private var pollTimer: Timer?
+    private var mobileUA = ""
+
+    // Téléchargeur
+    let downloads = DownloadManager()
+
     private var observers: [NSKeyValueObservation] = []
     private var started = false
     private var appliedKey = ""
@@ -43,6 +75,15 @@ final class BrowserModel: NSObject, ObservableObject, WKNavigationDelegate, WKUI
         webView.customUserAgent = desktopMode ? Self.desktopUA : nil
 
         userContent.add(self, name: VCamConfig.handlerName)
+        userContent.add(self, name: MediaConfig.handlerName)
+        Task { @MainActor in
+            self.downloads.webView = self.webView
+            if self.desktopMode { self.downloads.userAgent = Self.desktopUA }
+            if let ua = try? await self.webView.evaluateJavaScript("navigator.userAgent") as? String {
+                self.mobileUA = ua
+                self.downloads.userAgent = self.desktopMode ? Self.desktopUA : ua
+            }
+        }
         rebuildScripts()
         try? AVAudioSession.sharedInstance().setCategory(.playback)
 
@@ -69,6 +110,11 @@ final class BrowserModel: NSObject, ObservableObject, WKNavigationDelegate, WKUI
 
     // MARK: - Scripts injectés
 
+    private func currentKey() -> String {
+        let state = VCamConfig.current()
+        return (state.enabled ? "on" : "off") + state.config.key + "#" + MediaConfig.key
+    }
+
     private func rebuildScripts() {
         userContent.removeAllUserScripts()
         // Lecteur "plein cadre" (monde isolé, après chargement)
@@ -76,6 +122,13 @@ final class BrowserModel: NSObject, ObservableObject, WKNavigationDelegate, WKUI
                                                injectionTime: .atDocumentEnd,
                                                forMainFrameOnly: false,
                                                in: .defaultClient))
+        // Détection des médias (monde de la page, pour voir les requêtes du lecteur)
+        if MediaConfig.snifferEnabled {
+            userContent.addUserScript(WKUserScript(source: MediaSnifferScript.source(config: MediaConfig.payload()),
+                                                   injectionTime: .atDocumentStart,
+                                                   forMainFrameOnly: false,
+                                                   in: .page))
+        }
         // Caméra virtuelle (monde de la page, avant le script du site)
         let state = VCamConfig.current()
         if state.enabled {
@@ -84,14 +137,12 @@ final class BrowserModel: NSObject, ObservableObject, WKNavigationDelegate, WKUI
                                                    forMainFrameOnly: false,
                                                    in: .page))
         }
-        appliedKey = (state.enabled ? "on" : "off") + state.config.key
+        appliedKey = currentKey()
     }
 
-    /// À appeler quand les réglages de la caméra virtuelle ont pu changer.
+    /// À appeler quand les réglages (caméra virtuelle, téléchargeur) ont pu changer.
     func applyVirtualCamIfChanged() {
-        let state = VCamConfig.current()
-        let key = (state.enabled ? "on" : "off") + state.config.key
-        guard key != appliedKey else { return }
+        guard currentKey() != appliedKey else { return }
         rebuildScripts()
         if webView.url != nil { webView.reload() }
     }
@@ -100,10 +151,130 @@ final class BrowserModel: NSObject, ObservableObject, WKNavigationDelegate, WKUI
 
     func userContentController(_ userContentController: WKUserContentController,
                                didReceive message: WKScriptMessage) {
-        guard message.name == VCamConfig.handlerName,
-              VCamConfig.current().enabled, !streaming else { return }
         let frame = message.frameInfo
-        Task { @MainActor in await self.streamVideo(to: frame) }
+        let body = message.body as? [String: Any] ?? [:]
+
+        if message.name == VCamConfig.handlerName {
+            let cmd = body["cmd"] as? String ?? ""
+            if cmd == "need" {
+                guard VCamConfig.current().enabled else { return }
+                Task { @MainActor in
+                    self.vcamFrame = frame
+                    if !self.streaming { await self.streamVideo(to: frame) }
+                }
+            } else if cmd == "state" {
+                let z = (body["zoom"] as? NSNumber)?.doubleValue ?? 1
+                let x = (body["x"] as? NSNumber)?.doubleValue ?? 0
+                let y = (body["y"] as? NSNumber)?.doubleValue ?? 0
+                let f = body["fit"] as? String ?? "fit"
+                Task { @MainActor in
+                    self.vcamState.zoom = z; self.vcamState.x = x; self.vcamState.y = y; self.vcamState.fit = f
+                    self.persistTransform()
+                }
+            }
+            return
+        }
+
+        if message.name == MediaConfig.handlerName {
+            let t = body["t"] as? String ?? ""
+            if t == "cand" {
+                guard let kindRaw = body["kind"] as? String, let kind = MediaKind(rawValue: kindRaw),
+                      let url = body["url"] as? String else { return }
+                let cand = MediaCandidate(
+                    id: kindRaw + "|" + url, kind: kind, url: url,
+                    title: body["title"] as? String ?? "",
+                    page: body["page"] as? String ?? "",
+                    size: (body["size"] as? NSNumber)?.intValue,
+                    ref: body["ref"] as? String,
+                    drm: body["drm"] as? Bool ?? false,
+                    live: body["live"] as? Bool ?? false,
+                    capture: body["capture"] as? Bool ?? false,
+                    frame: frame)
+                Task { @MainActor in self.downloads.upsert(cand) }
+            } else if t == "chunk" {
+                guard let job = body["job"] as? String, let track = body["track"] as? String,
+                      let b64 = body["b64"] as? String else { return }
+                let mime = body["mime"] as? String ?? ""
+                let i = (body["i"] as? NSNumber)?.intValue ?? 0
+                Task { @MainActor in
+                    self.downloads.receiveChunk(job: job, track: track, mime: mime, index: i, b64: b64)
+                }
+            }
+        }
+    }
+
+    // MARK: - Commandes de la caméra virtuelle
+
+    private func persistTransform() {
+        let d = UserDefaults.standard
+        d.set(vcamState.fit, forKey: "vcamFit")
+        d.set(vcamState.zoom, forKey: "vcamZoom")
+        d.set(vcamState.x, forKey: "vcamX")
+        d.set(vcamState.y, forKey: "vcamY")
+    }
+
+    @MainActor
+    private func vcamCall(_ body: String, _ args: [String: Any] = [:]) {
+        guard let frame = vcamFrame else { return }
+        var a = args
+        a["api"] = VCamConfig.apiName
+        webView.callAsyncJavaScript(body, arguments: a, in: frame, in: .page) { _ in }
+    }
+
+    @MainActor func vcamRestart() { vcamCall("window[api].restart();") }
+    @MainActor func vcamToggle() { vcamCall("window[api].toggle();") }
+    @MainActor func vcamSeek(_ t: Double) { vcamCall("window[api].seek(t);", ["t": t]) }
+    @MainActor func vcamPreview(_ on: Bool) {
+        vcamState.preview = on
+        vcamCall("window[api].preview(on);", ["on": on])
+    }
+    @MainActor func vcamSetLoop(_ on: Bool) {
+        vcamState.loop = on
+        UserDefaults.standard.set(on, forKey: "vcamLoop")
+        vcamCall("window[api].setLoop(b);", ["b": on])
+    }
+    @MainActor func vcamSet(fit: String? = nil, zoom: Double? = nil, x: Double? = nil, y: Double? = nil) {
+        var o: [String: Any] = [:]
+        if let fit { vcamState.fit = fit; o["fit"] = fit }
+        if let zoom { vcamState.zoom = zoom; o["zoom"] = zoom }
+        if let x { vcamState.x = x; o["x"] = x }
+        if let y { vcamState.y = y; o["y"] = y }
+        persistTransform()
+        vcamCall("window[api].set(o);", ["o": o])
+    }
+
+    /// Relit l'état de lecture dans la page tant que le panneau est affiché.
+    @MainActor
+    func startVCamPolling() {
+        pollTimer?.invalidate()
+        pollTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+            Task { @MainActor in await self?.pollVCam() }
+        }
+    }
+
+    @MainActor
+    func stopVCamPolling() {
+        pollTimer?.invalidate()
+        pollTimer = nil
+    }
+
+    @MainActor
+    private func pollVCam() async {
+        guard let frame = vcamFrame, !vcamSeeking else { return }
+        guard let r = try? await webView.callAsyncJavaScript("return window[api].state();",
+                                                            arguments: ["api": VCamConfig.apiName],
+                                                            in: frame, contentWorld: .page),
+              let d = r as? [String: Any] else { return }
+        func num(_ k: String) -> Double { (d[k] as? NSNumber)?.doubleValue ?? 0 }
+        var s = vcamState
+        s.ready = d["ready"] as? Bool ?? false
+        s.t = num("t"); s.d = num("d")
+        s.paused = d["paused"] as? Bool ?? true
+        s.loop = d["loop"] as? Bool ?? s.loop
+        s.preview = d["preview"] as? Bool ?? false
+        s.zoom = num("zoom"); s.x = num("x"); s.y = num("y")
+        s.fit = d["fit"] as? String ?? "fit"
+        if s != vcamState { vcamState = s }
     }
 
     @MainActor
@@ -192,6 +363,7 @@ final class BrowserModel: NSObject, ObservableObject, WKNavigationDelegate, WKUI
         desktopMode = on
         UserDefaults.standard.set(on, forKey: "desktopMode")
         webView.customUserAgent = on ? Self.desktopUA : nil
+        downloads.userAgent = on ? Self.desktopUA : mobileUA
         webView.reload()
     }
 
@@ -209,6 +381,14 @@ final class BrowserModel: NSObject, ObservableObject, WKNavigationDelegate, WKUI
                  decisionHandler: @escaping (WKNavigationActionPolicy, WKWebpagePreferences) -> Void) {
         preferences.preferredContentMode = desktopMode ? .desktop : .mobile
         decisionHandler(.allow, preferences)
+    }
+
+    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        Task { @MainActor in
+            self.downloads.resetCandidates()
+            self.vcamFrame = nil
+            self.vcamState.ready = false
+        }
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
