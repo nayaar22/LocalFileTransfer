@@ -109,7 +109,7 @@ final class TSTransmuxer {
         guard let c = JSContext() else { throw DLError.convert("moteur JavaScript indisponible") }
         ctx = c
         c.exceptionHandler = { [weak self] _, e in self?.failed = e?.toString() }
-        c.evaluate(MuxScript.source)
+        c.evaluateScript(MuxScript.source)
         if let f = failed { throw DLError.convert(f) }
         guard c.objectForKeyedSubscript("tmPush")?.isUndefined == false else {
             throw DLError.convert("convertisseur introuvable")
