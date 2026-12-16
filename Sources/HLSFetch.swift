@@ -111,15 +111,15 @@ final class TSTransmuxer {
         c.exceptionHandler = { [weak self] _, e in self?.failed = e?.toString() }
         c.evaluateScript(MuxScript.source)
         if let f = failed { throw DLError.convert(f) }
-        guard c.objectForKeyedSubscript("tmPush")?.isUndefined == false else {
+        guard c.objectForKeyedSubscript("tmPushAt")?.isUndefined == false else {
             throw DLError.convert("convertisseur introuvable")
         }
     }
 
-    func push(_ ts: Data) throws -> Data {
+    func push(_ ts: Data, at seconds: Double) throws -> Data {
         failed = nil
         ctx.setObject("", forKeyedSubscript: "tmErr" as NSString)
-        let r = ctx.objectForKeyedSubscript("tmPush")?.call(withArguments: [ts.base64EncodedString()])
+        let r = ctx.objectForKeyedSubscript("tmPushAt")?.call(withArguments: [ts.base64EncodedString(), seconds])
         if let f = failed { throw DLError.convert(f) }
         let err = ctx.objectForKeyedSubscript("tmErr")?.toString() ?? ""
         if !err.isEmpty && err != "undefined" { throw DLError.convert(err) }

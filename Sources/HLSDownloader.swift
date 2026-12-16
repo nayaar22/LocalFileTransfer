@@ -24,6 +24,7 @@ enum HLSDownloader {
     struct Fetched {
         var files: [URL]
         var initData: Data?
+        var durations: [Double] = []
     }
 
     /// Télécharge (4 en parallèle), déchiffre si besoin, et écrit chaque segment dans `dir`.
@@ -71,7 +72,7 @@ enum HLSDownloader {
                 }
             }
         }
-        return Fetched(files: files, initData: initData)
+        return Fetched(files: files, initData: initData, durations: segs.map { $0.duration })
     }
 
     static func sniff(_ file: URL, hasInit: Bool) -> Container {
@@ -110,9 +111,12 @@ enum HLSDownloader {
             do {
                 let tm = try TSTransmuxer()
                 var wrote = 0
-                for file in f.files {
+                var position = 0.0
+                for (i, file) in f.files.enumerated() {
                     let ts = try Data(contentsOf: file)
-                    let mp4 = try tm.push(ts)
+                    let mp4 = try tm.push(ts, at: position)
+                    let d = i < f.durations.count ? f.durations[i] : 0
+                    position += d > 0 ? d : 6
                     if !mp4.isEmpty { h.write(mp4); wrote += mp4.count }
                 }
                 try h.close()

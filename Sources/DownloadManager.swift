@@ -255,27 +255,28 @@ final class DownloadManager: ObservableObject {
             update(id) { $0.detail = "Converti en .ts brut (lisible sur PC avec VLC)." }
         } else if vOut.container == .aac && aOut == nil {
             dest = TransferModel.uniqueURL(in: Self.folder, name: name + ".m4a")
-            do { try await Muxer.export(video: nil, audio: vOut.url, to: dest) }
-            catch {
+            if await Muxer.exportValidated(video: nil, audio: vOut.url, to: dest) == nil {
                 let raw = TransferModel.uniqueURL(in: Self.folder, name: name + ".aac")
                 try FileManager.default.moveItem(at: vOut.url, to: raw)
-                try await finish(id, raw)
+                try await finish(id, raw, photos: false)
                 return
             }
         } else {
             let hasVideo = await Muxer.hasVideo(vOut.url)
             let ext = hasVideo ? "mp4" : "m4a"
             dest = TransferModel.uniqueURL(in: Self.folder, name: "\(name).\(ext)")
-            do {
-                if hasVideo { try await Muxer.export(video: vOut.url, audio: aOut, to: dest) }
-                else { try await Muxer.export(video: nil, audio: vOut.url, to: dest) }
-            } catch {
-                // Repli : le fichier assemblé tel quel.
-                if aOut == nil {
-                    try? FileManager.default.removeItem(at: dest)
-                    try FileManager.default.moveItem(at: vOut.url, to: dest)
-                } else { throw error }
+            let note = hasVideo
+                ? await Muxer.exportValidated(video: vOut.url, audio: aOut, to: dest)
+                : await Muxer.exportValidated(video: nil, audio: vOut.url, to: dest)
+            guard let note else {
+                // Illisible par iOS : on garde le fichier brut dans Téléchargements, sans l'envoyer dans Photos.
+                let raw = TransferModel.uniqueURL(in: Self.folder, name: "\(name)-brut.mp4")
+                try FileManager.default.moveItem(at: vOut.url, to: raw)
+                update(id) { $0.detail = "iOS ne sait pas lire ce format : fichier brut gardé (lisible sur PC avec VLC)." }
+                try await finish(id, raw, photos: false, keepDetail: true)
+                return
             }
+            if !note.isEmpty { update(id) { $0.detail = "Converti" + note } }
         }
         try await finish(id, dest)
     }
@@ -366,10 +367,14 @@ final class DownloadManager: ObservableObject {
             if let a = aFile, let t = amp4 { try FileManager.default.moveItem(at: a, to: t) }
             if vmp4 != nil {
                 dest = TransferModel.uniqueURL(in: Self.folder, name: name + ".mp4")
-                try await Muxer.export(video: vmp4, audio: amp4, to: dest)
+                if await Muxer.exportValidated(video: vmp4, audio: amp4, to: dest) == nil {
+                    throw DLError.convert("iOS ne peut pas lire cette vidéo (format de la page).")
+                }
             } else if let a = amp4 {
                 dest = TransferModel.uniqueURL(in: Self.folder, name: name + ".m4a")
-                try await Muxer.export(video: nil, audio: a, to: dest)
+                if await Muxer.exportValidated(video: nil, audio: a, to: dest) == nil {
+                    throw DLError.convert("iOS ne peut pas lire cet audio.")
+                }
             } else { throw DLError.empty }
         }
 
@@ -385,9 +390,9 @@ final class DownloadManager: ObservableObject {
 
     // MARK: - Fin
 
-    private func finish(_ id: UUID, _ file: URL, keepDetail: Bool = false) async throws {
+    private func finish(_ id: UUID, _ file: URL, photos: Bool = true, keepDetail: Bool = false) async throws {
         var note = ""
-        if autoPhotos && TransferModel.isMedia(file) && ["mp4", "mov", "m4v", "jpg", "jpeg", "png", "heic", "gif"].contains(file.pathExtension.lowercased()) {
+        if photos && autoPhotos && TransferModel.isMedia(file) && ["mp4", "mov", "m4v", "jpg", "jpeg", "png", "heic", "gif"].contains(file.pathExtension.lowercased()) {
             do { try await TransferModel.saveToPhotos(file); note = " • ajouté à Photos" }
             catch { note = " • Photos : \(error.localizedDescription)" }
         }

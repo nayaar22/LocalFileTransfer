@@ -50,15 +50,17 @@ function concatU8(list) {
 
 var tmOut = [];
 var tmInitDone = false;
-var tm = new muxjs.mp4.Transmuxer({ keepOriginalTimestamps: false });
-tm.on('data', function (seg) {
-  if (!tmInitDone && seg.initSegment && seg.initSegment.byteLength) { tmOut.push(seg.initSegment); tmInitDone = true; }
-  if (seg.data && seg.data.byteLength) { tmOut.push(seg.data); }
-});
 
-function tmPush(b64) {
+/* Un convertisseur neuf par segment : la position de chaque segment est imposée (secondes cumulées de la playlist),
+   donc les sauts d'horodatage (publicités, discontinuités, rebouclages) ne cassent plus la durée de la vidéo. */
+function tmPushAt(b64, seconds) {
   try {
     tmOut = [];
+    var tm = new muxjs.mp4.Transmuxer({ keepOriginalTimestamps: false, baseMediaDecodeTime: Math.round(seconds * 90000) });
+    tm.on('data', function (seg) {
+      if (!tmInitDone && seg.initSegment && seg.initSegment.byteLength) { tmOut.push(seg.initSegment); tmInitDone = true; }
+      if (seg.data && seg.data.byteLength) { tmOut.push(seg.data); }
+    });
     tm.push(fromB64(b64));
     tm.flush();
     return toB64(concatU8(tmOut));
