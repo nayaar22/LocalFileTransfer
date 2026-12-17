@@ -186,4 +186,122 @@ __CODE__
 
 """#
 
+    static let location = #"""
+(function () {
+  var C = __CFG__;
+  try {
+    // ---------- Géolocalisation ----------
+    var seed = Math.floor((Math.abs(C.lat) * 1000 + Math.abs(C.lon) * 1000) * 7919) % 2147483647 || 1;
+    function rnd() { seed = (seed * 48271) % 2147483647; return seed / 2147483647; }
+    // Petit décalage fixe (~100 m) pour ne pas tomber pile sur le centre de la ville, puis micro-variations.
+    var baseLat = C.lat + (rnd() - 0.5) * 0.002;
+    var baseLon = C.lon + (rnd() - 0.5) * 0.003;
+    function mkPos() {
+      var lat = baseLat + (Math.random() - 0.5) * 0.00006;
+      var lon = baseLon + (Math.random() - 0.5) * 0.00008;
+      var acc = Math.round(18 + Math.random() * 30);
+      var coords = {
+        latitude: lat, longitude: lon, accuracy: acc,
+        altitude: null, altitudeAccuracy: null, heading: null, speed: null
+      };
+      coords.toJSON = function () {
+        return { latitude: lat, longitude: lon, accuracy: acc, altitude: null, altitudeAccuracy: null, heading: null, speed: null };
+      };
+      var pos = { coords: coords, timestamp: Date.now() };
+      pos.toJSON = function () { return { coords: coords.toJSON(), timestamp: pos.timestamp }; };
+      return pos;
+    }
+    var watchers = {};
+    var wid = 0;
+    var geoImpl = {
+      getCurrentPosition: function (ok, err, opts) {
+        if (typeof ok !== 'function') { throw new TypeError("Failed to execute 'getCurrentPosition' on 'Geolocation': 1 argument required"); }
+        setTimeout(function () { try { ok(mkPos()); } catch (e) { setTimeout(function () { throw e; }, 0); } }, 60 + Math.random() * 220);
+      },
+      watchPosition: function (ok, err, opts) {
+        if (typeof ok !== 'function') { throw new TypeError("Failed to execute 'watchPosition' on 'Geolocation': 1 argument required"); }
+        var id = ++wid;
+        function tick() { try { ok(mkPos()); } catch (e) { setTimeout(function () { throw e; }, 0); } }
+        setTimeout(tick, 60 + Math.random() * 220);
+        watchers[id] = setInterval(tick, 5000);
+        return id;
+      },
+      clearWatch: function (id) {
+        if (watchers[id]) { clearInterval(watchers[id]); delete watchers[id]; }
+      }
+    };
+    var GP = (typeof Geolocation !== 'undefined' && Geolocation.prototype) ? Geolocation.prototype : null;
+    var target = GP || navigator.geolocation;
+    if (target) {
+      ['getCurrentPosition', 'watchPosition', 'clearWatch'].forEach(function (n) {
+        try { Object.defineProperty(target, n, { value: geoImpl[n], configurable: true, writable: true, enumerable: true }); } catch (e) {}
+      });
+    }
+    // Permissions API : la position apparaît comme déjà autorisée.
+    try {
+      if (window.Permissions && Permissions.prototype && Permissions.prototype.query) {
+        var origQuery = Permissions.prototype.query;
+        Permissions.prototype.query = function (desc) {
+          if (desc && desc.name === 'geolocation') {
+            return Promise.resolve({ state: 'granted', name: 'geolocation', onchange: null,
+              addEventListener: function () {}, removeEventListener: function () {}, dispatchEvent: function () { return true; } });
+          }
+          return origQuery.apply(this, arguments);
+        };
+      }
+    } catch (e) {}
+
+    // ---------- Fuseau horaire ----------
+    if (C.tz) {
+      var TZ = C.tz;
+      var OrigDTF = Intl.DateTimeFormat;
+      var okTZ = true;
+      try { new OrigDTF('en-US', { timeZone: TZ }); } catch (e) { okTZ = false; }
+      if (okTZ) {
+        var DTF = function (locales, opts) {
+          var o = {};
+          if (opts) { for (var k in opts) { o[k] = opts[k]; } }
+          if (!o.timeZone) { o.timeZone = TZ; }
+          return new OrigDTF(locales, o);
+        };
+        DTF.prototype = OrigDTF.prototype;
+        DTF.supportedLocalesOf = function () { return OrigDTF.supportedLocalesOf.apply(OrigDTF, arguments); };
+        Intl.DateTimeFormat = DTF;
+
+        var partsFmt = new OrigDTF('en-US', { timeZone: TZ, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric' });
+        var origGTO = Date.prototype.getTimezoneOffset;
+        Date.prototype.getTimezoneOffset = function () {
+          var t = this.getTime();
+          if (isNaN(t)) { return NaN; }
+          var s = Math.floor(t / 1000) * 1000;
+          var p = {};
+          partsFmt.formatToParts(new Date(s)).forEach(function (x) { p[x.type] = parseInt(x.value, 10); });
+          var asUTC = Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second);
+          return Math.round((s - asUTC) / 60000) + 0;
+        };
+        ['toLocaleString', 'toLocaleDateString', 'toLocaleTimeString'].forEach(function (n) {
+          var o = Date.prototype[n];
+          Date.prototype[n] = function (l, opts) {
+            var oo = {};
+            if (opts) { for (var k in opts) { oo[k] = opts[k]; } }
+            if (!oo.timeZone) { oo.timeZone = TZ; }
+            if (l === undefined && C.lang) { l = C.lang; }
+            return o.call(this, l, oo);
+          };
+        });
+      }
+    }
+
+    // ---------- Langue du navigateur ----------
+    if (C.lang) {
+      var langs = Object.freeze((C.langs && C.langs.length ? C.langs : [C.lang]).slice());
+      var NP = (typeof Navigator !== 'undefined' && Navigator.prototype) ? Navigator.prototype : navigator;
+      try { Object.defineProperty(NP, 'language', { get: function () { return C.lang; }, configurable: true, enumerable: true }); } catch (e) {}
+      try { Object.defineProperty(NP, 'languages', { get: function () { return langs; }, configurable: true, enumerable: true }); } catch (e) {}
+    }
+  } catch (e) {}
+})();
+
+"""#
+
 }

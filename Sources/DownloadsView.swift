@@ -105,7 +105,14 @@ struct DownloadsView: View {
                     Button { manager.cancel(j.id) } label: { Image(systemName: "xmark.circle") }
                         .buttonStyle(.borderless)
                 case .done:
-                    if let u = j.fileURL { ShareLink(item: u) { Image(systemName: "square.and.arrow.up") } }
+                    if let u = j.fileURL {
+                        if ["mp4", "mov", "m4v"].contains(u.pathExtension.lowercased()) {
+                            Button { manager.repairForPhotos(j.id) } label: { Image(systemName: "wand.and.stars") }
+                                .buttonStyle(.borderless)
+                        }
+                        ShareLink(item: u) { Image(systemName: "square.and.arrow.up") }
+                            .buttonStyle(.borderless)
+                    }
                 case .failed:
                     Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
                 }

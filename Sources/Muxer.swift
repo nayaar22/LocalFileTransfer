@@ -1,9 +1,10 @@
 import Foundation
 import AVFoundation
+import UIKit
 
 enum Muxer {
     /// Réécrit / assemble en .mp4 classique (sans ré-encodage) : vidéo + piste audio séparée éventuelle.
-    static func export(video: URL?, audio: URL?, to dest: URL, reencode: Bool = false) async throws {
+    static func export(video: URL?, audio: URL?, to dest: URL, reencode: Bool = false, preset: String? = nil) async throws {
         let comp = AVMutableComposition()
         var added = false
 
@@ -36,7 +37,7 @@ enum Muxer {
         }
         guard added else { throw DLError.convert("aucune piste lisible") }
 
-        guard let session = AVAssetExportSession(asset: comp, presetName: reencode ? AVAssetExportPresetHighestQuality : AVAssetExportPresetPassthrough) else {
+        guard let session = AVAssetExportSession(asset: comp, presetName: preset ?? (reencode ? AVAssetExportPresetHighestQuality : AVAssetExportPresetPassthrough)) else {
             throw DLError.convert("export indisponible")
         }
         try? FileManager.default.removeItem(at: dest)
@@ -65,27 +66,52 @@ enum Muxer {
         guard (try? await a.load(.isPlayable)) == true else { return false }
         if !needVideo { return ((try? await a.loadTracks(withMediaType: .audio)) ?? []).isEmpty == false }
         guard ((try? await a.loadTracks(withMediaType: .video)) ?? []).isEmpty == false else { return false }
+        let vt = ((try? await a.loadTracks(withMediaType: .video)) ?? [])[0]
+        if let size = try? await vt.load(.naturalSize), size.width < 2 || size.height < 2 { return false }
+        let total = CMTimeGetSeconds(dur)
+        // La piste vidéo doit couvrir (presque) toute la durée annoncée : sinon Photos affiche une vignette grise.
+        if let vr = try? await vt.load(.timeRange), CMTimeGetSeconds(vr.duration) < total * 0.9 { return false }
         let gen = AVAssetImageGenerator(asset: a)
         gen.appliesPreferredTrackTransform = true
         gen.requestedTimeToleranceBefore = .positiveInfinity
         gen.requestedTimeToleranceAfter = .positiveInfinity
-        let t = CMTime(seconds: min(1, CMTimeGetSeconds(dur) / 2), preferredTimescale: 600)
-        return (try? await gen.image(at: t)) != nil
+        for f in [0.05, 0.5, 0.95] {
+            let t = CMTime(seconds: max(0, total * f - 0.05), preferredTimescale: 600)
+            guard (try? await gen.image(at: t)) != nil else { return false }
+        }
+        // Dernier filtre : le test d'iOS pour la photothèque.
+        return UIVideoAtPathIsCompatibleWithSavedPhotosAlbum(url.path)
     }
 
-    /// Passthrough d'abord ; si le résultat n'est pas lisible, ré-encodage H.264. Renvoie une note pour l'utilisateur,
-    /// ou nil si aucun fichier lisible n'a pu être produit.
+    /// Produit un MP4 propre (H.264 + AAC) que Photos accepte à coup sûr.
+    /// Le simple « copier sans réencoder » passait la vérification d'iOS mais Photos affichait une vignette grise
+    /// avec certains flux (décalages de temps, étiquettes de codec) : on ré-encode donc d'abord, comme le font
+    /// les convertisseurs en ligne, et on ne garde le mode sans perte qu'en dernier recours.
+    /// Renvoie une note pour l'utilisateur, ou nil si aucun fichier lisible n'a pu être produit.
     static func exportValidated(video: URL?, audio: URL?, to dest: URL) async -> String? {
         let needVideo = video != nil
-        do {
-            try await export(video: video, audio: audio, to: dest)
-            if await validate(dest, needVideo: needVideo) { return "" }
-        } catch {}
-        do {
-            try await export(video: video, audio: audio, to: dest, reencode: true)
-            if await validate(dest, needVideo: needVideo) { return " (ré-encodé)" }
-        } catch {}
-        try? FileManager.default.removeItem(at: dest)
+        if !needVideo {
+            // Audio seul : pas de souci de compatibilité avec Photos.
+            do {
+                try await export(video: video, audio: audio, to: dest)
+                if await validate(dest, needVideo: false) { return "" }
+            } catch {}
+            try? FileManager.default.removeItem(at: dest)
+            return nil
+        }
+        let attempts: [(String, String)] = [
+            (AVAssetExportPresetHighestQuality, " (converti pour Photos)"),
+            (AVAssetExportPreset1280x720, " (converti en 720p pour Photos)"),
+            (AVAssetExportPresetPassthrough, " (sans réencodage)")
+        ]
+        for (preset, note) in attempts {
+            if Task.isCancelled { break }
+            do {
+                try await export(video: video, audio: audio, to: dest, preset: preset)
+                if await validate(dest, needVideo: true) { return note }
+            } catch {}
+            try? FileManager.default.removeItem(at: dest)
+        }
         return nil
     }
 }

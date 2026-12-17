@@ -156,7 +156,7 @@ final class BrowserModel: NSObject, ObservableObject, WKNavigationDelegate, WKUI
 
     private func currentKey() -> String {
         let state = VCamConfig.current()
-        return (state.enabled ? "on" : "off") + state.config.key + "#" + MediaConfig.key
+        return (state.enabled ? "on" : "off") + state.config.key + "#" + MediaConfig.key + "#" + Geo.key
     }
 
     private func applyScripts(to uc: WKUserContentController) {
@@ -166,6 +166,9 @@ final class BrowserModel: NSObject, ObservableObject, WKNavigationDelegate, WKUI
         if MediaConfig.snifferEnabled {
             uc.addUserScript(WKUserScript(source: MediaSnifferScript.source(config: MediaConfig.payload()),
                                           injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .page))
+        }
+        if let loc = Geo.script() {
+            uc.addUserScript(WKUserScript(source: loc, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .page))
         }
         let vc = VCamConfig.current()
         if vc.enabled {

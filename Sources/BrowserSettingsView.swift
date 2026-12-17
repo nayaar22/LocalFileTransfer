@@ -17,6 +17,14 @@ struct BrowserSettingsView: View {
     @AppStorage("bHTTPS") private var httpsOn = true
     @AppStorage("bAutoHide") private var autoHide = true
     @AppStorage("bDesktopDefault") private var desktopDefault = false
+    @AppStorage("bLocOn") private var locOn = false
+    @AppStorage("bLocPlace") private var locPlace = "Paris"
+    @AppStorage("bLocTZ") private var locTZ = true
+    @AppStorage("bLocLang") private var locLang = true
+    @AppStorage("bLocLat") private var locLat = 48.8566
+    @AppStorage("bLocLon") private var locLon = 2.3522
+    @AppStorage("bLocCustomTZ") private var locCustomTZ = "Europe/Paris"
+    @AppStorage("bLocCustomLang") private var locCustomLang = "fr-FR"
 
     @State private var listURL = ""
     @State private var confirmData = false
@@ -114,6 +122,44 @@ struct BrowserSettingsView: View {
                             } label: { Label("Retirer", systemImage: "trash") }
                         }
                     }
+                }
+
+                Section {
+                    Toggle("Simuler une autre localisation", isOn: $locOn)
+                    if locOn {
+                        Picker("Lieu", selection: $locPlace) {
+                            ForEach(Geo.places) { p in Text(p.name).tag(p.name) }
+                            Text("Autre (coordonnées)").tag(Geo.customName)
+                        }
+                        if locPlace == Geo.customName {
+                            HStack {
+                                Text("Latitude")
+                                TextField("48.8566", value: $locLat, format: .number)
+                                    .keyboardType(.numbersAndPunctuation).multilineTextAlignment(.trailing)
+                            }
+                            HStack {
+                                Text("Longitude")
+                                TextField("2.3522", value: $locLon, format: .number)
+                                    .keyboardType(.numbersAndPunctuation).multilineTextAlignment(.trailing)
+                            }
+                            HStack {
+                                Text("Fuseau")
+                                TextField("Europe/Paris", text: $locCustomTZ)
+                                    .textInputAutocapitalization(.never).autocorrectionDisabled().multilineTextAlignment(.trailing)
+                            }
+                            HStack {
+                                Text("Langue")
+                                TextField("fr-FR", text: $locCustomLang)
+                                    .textInputAutocapitalization(.never).autocorrectionDisabled().multilineTextAlignment(.trailing)
+                            }
+                        }
+                        Toggle("Adapter aussi le fuseau horaire", isOn: $locTZ)
+                        Toggle("Adapter aussi la langue du navigateur", isOn: $locLang)
+                    }
+                } header: {
+                    Text("Localisation")
+                } footer: {
+                    Text("Les sites qui demandent ta position, ton fuseau horaire ou ta langue reçoivent ceux du lieu choisi. Ton adresse IP ne change pas : un site qui te situe grâce à elle (la plupart des sites de chat ou de rencontre) verra toujours ton vrai pays. Seul un VPN peut changer ça. S'applique après rechargement de la page.")
                 }
 
                 Section("Affichage") {

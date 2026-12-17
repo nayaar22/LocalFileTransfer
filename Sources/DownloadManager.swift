@@ -79,6 +79,28 @@ final class DownloadManager: ObservableObject {
         tasks[id] = nil
     }
 
+    /// Reconvertit un fichier déjà téléchargé en MP4 H.264 compatible Photos, puis l'ajoute à Photos.
+    func repairForPhotos(_ id: UUID) {
+        guard let i = jobs.firstIndex(where: { $0.id == id }), let src = jobs[i].fileURL else { return }
+        update(id) { $0.status = .running; $0.progress = 0.3; $0.detail = "Reconversion en MP4 compatible Photos…" }
+        let t = Task { [weak self] in
+            guard let self else { return }
+            let base = src.deletingPathExtension().lastPathComponent
+            let dest = TransferModel.uniqueURL(in: Self.folder, name: base + "-photos.mp4")
+            guard await Muxer.exportValidated(video: src, audio: nil, to: dest) != nil else {
+                self.update(id) {
+                    $0.status = .done
+                    $0.progress = 1
+                    $0.detail = "Reconversion impossible : iOS ne lit pas ce fichier. Il reste partageable vers le PC."
+                }
+                self.tasks[id] = nil
+                return
+            }
+            try? await self.finish(id, dest)
+        }
+        tasks[id] = t
+    }
+
     func clearFinished() { jobs.removeAll { $0.status != .running } }
 
     private func update(_ id: UUID, _ change: (inout DownloadJob) -> Void) {

@@ -3,6 +3,7 @@ import SwiftUI
 /// Commandes de la caméra virtuelle pendant un appel : relancer, avancer, cadrer.
 struct VCamPanel: View {
     @ObservedObject var model: BrowserModel
+    var onClose: () -> Void = {}
 
     private func fmt(_ t: Double) -> String {
         let s = Int(max(0, t))
@@ -12,6 +13,14 @@ struct VCamPanel: View {
     var body: some View {
         let st = model.vcamState
         VStack(spacing: 8) {
+            HStack {
+                Label("Caméra virtuelle", systemImage: "film").font(.caption.weight(.semibold))
+                Spacer()
+                Button(action: onClose) {
+                    Image(systemName: "xmark.circle.fill").font(.title3).foregroundStyle(.secondary)
+                }
+                .buttonStyle(.borderless)
+            }
             HStack(spacing: 14) {
                 Button { model.vcamRestart() } label: { Image(systemName: "backward.end.fill") }
                 Button { model.vcamToggle() } label: { Image(systemName: st.paused ? "play.fill" : "pause.fill") }

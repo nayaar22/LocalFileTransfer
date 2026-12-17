@@ -80,7 +80,7 @@ struct BrowserView: View {
         .fullScreenCover(isPresented: $ui.tabs) { TabSwitcherView(model: model, store: model.store, ui: ui) }
         .sheet(isPresented: $ui.history) { HistoryView(model: model, store: model.store) }
         .sheet(isPresented: $ui.bookmarks) { BookmarksView(model: model, store: model.store) }
-        .sheet(isPresented: $ui.settings) { BrowserSettingsView(model: model) }
+        .sheet(isPresented: $ui.settings, onDismiss: { model.applyVirtualCamIfChanged() }) { BrowserSettingsView(model: model) }
         .sheet(isPresented: $ui.downloads, onDismiss: { model.applyVirtualCamIfChanged() }) { DownloadsView(manager: model.downloads) }
         .sheet(isPresented: $ui.vcam, onDismiss: { model.applyVirtualCamIfChanged() }) { VirtualCameraView(model: model) }
     }
@@ -124,7 +124,7 @@ struct ChromeBar: View {
         } else {
             VStack(spacing: 6) {
                 if ui.vcamPanel && vcamOn {
-                    VCamPanel(model: model)
+                    VCamPanel(model: model, onClose: { ui.vcamPanel = false })
                 }
                 if tab.isLoading {
                     ProgressView(value: max(tab.progress, 0.05))
@@ -238,6 +238,7 @@ struct PageMenu: View {
     @ObservedObject var tab: BrowserTab
     let vcamOn: Bool
     @EnvironmentObject private var router: AppRouter
+    @AppStorage("bLocOn") private var locOn = false
 
     var body: some View {
         let hasPage = !tab.isBlank
@@ -245,42 +246,44 @@ struct PageMenu: View {
         let marked = model.store.isBookmarked(url)
         Menu {
             if hasPage {
-                Section("Page") {
-                    Button { model.toggleBookmark(tab) } label: {
-                        Label(marked ? "Retirer des favoris" : "Ajouter aux favoris", systemImage: marked ? "star.slash" : "star")
-                    }
-                    Button { model.sharePage(tab) } label: { Label("Partager", systemImage: "square.and.arrow.up") }
-                    Button { model.copyLink(tab) } label: { Label("Copier le lien", systemImage: "link") }
-                    Button { model.findInPage(tab) } label: { Label("Rechercher dans la page", systemImage: "magnifyingglass") }
-                    Button { model.togglePin(tab) } label: { Label(tab.pinned ? "Désépingler l'onglet" : "Épingler l'onglet", systemImage: tab.pinned ? "pin.slash" : "pin") }
+                Button { model.toggleBookmark(tab) } label: {
+                    Label(marked ? "Retirer des favoris" : "Ajouter aux favoris", systemImage: marked ? "star.slash" : "star")
                 }
-                Section("Outils") {
+                Button { model.sharePage(tab) } label: { Label("Partager", systemImage: "square.and.arrow.up") }
+                Button { model.findInPage(tab) } label: { Label("Rechercher dans la page", systemImage: "magnifyingglass") }
+                Menu {
                     Button { model.readerMode(tab) } label: { Label("Mode lecture", systemImage: "doc.plaintext") }
                     Button { model.toggleDark(tab) } label: { Label(model.isDark(tab) ? "Mode sombre : activé" : "Mode sombre pour ce site", systemImage: "moon.fill") }
-                    Button { model.cleanPage(tab) } label: { Label("Nettoyer la page (pop-ups, bandeaux)", systemImage: "sparkles") }
-                    Button { model.unlockSelection(tab) } label: { Label("Débloquer sélection et copie", systemImage: "text.cursor") }
-                    Menu {
-                        Button { model.changeTextSize(tab, by: 10) } label: { Label("Agrandir le texte", systemImage: "textformat.size.larger") }
-                        Button { model.changeTextSize(tab, by: -10) } label: { Label("Réduire le texte", systemImage: "textformat.size.smaller") }
-                    } label: { Label("Taille du texte", systemImage: "textformat.size") }
+                    Button { model.cleanPage(tab) } label: { Label("Nettoyer la page", systemImage: "sparkles") }
+                    Button { model.unlockSelection(tab) } label: { Label("Débloquer la copie", systemImage: "text.cursor") }
+                    Button { model.changeTextSize(tab, by: 10) } label: { Label("Texte plus grand", systemImage: "textformat.size.larger") }
+                    Button { model.changeTextSize(tab, by: -10) } label: { Label("Texte plus petit", systemImage: "textformat.size.smaller") }
                     Button { model.toggleDesktop(tab) } label: { Label(tab.desktop ? "Version mobile" : "Version ordinateur", systemImage: tab.desktop ? "iphone" : "desktopcomputer") }
+                    Button { model.togglePin(tab) } label: { Label(tab.pinned ? "Désépingler l'onglet" : "Épingler l'onglet", systemImage: tab.pinned ? "pin.slash" : "pin") }
+                    Button { model.copyLink(tab) } label: { Label("Copier le lien", systemImage: "link") }
                     Button { model.sharePDF(tab) } label: { Label("Page en PDF", systemImage: "doc.richtext") }
                     Button { model.screenshotToPhotos(tab) } label: { Label("Capture dans Photos", systemImage: "camera.viewfinder") }
-                }
-                Section("Médias") {
-                    Button { ui.downloads = true } label: { Label("Téléchargeur", systemImage: "arrow.down.circle") }
+                } label: { Label("Outils de la page", systemImage: "wrench.and.screwdriver") }
+                Button { ui.downloads = true } label: { Label("Téléchargeur", systemImage: "arrow.down.circle") }
+            }
+            Button {
+                locOn.toggle()
+                model.applyVirtualCamIfChanged()
+            } label: {
+                Label(locOn ? "Localisation : \(Geo.placeName) (activée)" : "Localisation : désactivée", systemImage: locOn ? "location.fill" : "location.slash")
+            }
+            if vcamOn {
+                Button { ui.vcamPanel.toggle() } label: {
+                    Label(ui.vcamPanel ? "Masquer les commandes caméra" : "Commandes caméra virtuelle", systemImage: "film")
                 }
             }
-            Section("Navigateur") {
-                if vcamOn {
-                    Button { ui.vcamPanel.toggle() } label: { Label("Commandes caméra virtuelle", systemImage: "film") }
-                }
-                Button { ui.vcam = true } label: { Label("Caméra virtuelle…", systemImage: "film.stack") }
+            Menu {
+                Button { ui.vcam = true } label: { Label("Réglages caméra virtuelle", systemImage: "film.stack") }
+                Button { ui.settings = true } label: { Label("Réglages du navigateur", systemImage: "slider.horizontal.3") }
                 Button { ui.bookmarks = true } label: { Label("Favoris", systemImage: "star") }
                 Button { ui.history = true } label: { Label("Historique", systemImage: "clock") }
-                Button { ui.settings = true } label: { Label("Réglages du navigateur", systemImage: "slider.horizontal.3") }
                 Button { router.tab = 0 } label: { Label("Retour à Envoyer / Recevoir", systemImage: "arrow.left.arrow.right") }
-            }
+            } label: { Label("Navigateur", systemImage: "safari") }
         } label: {
             Image(systemName: "ellipsis.circle")
         }

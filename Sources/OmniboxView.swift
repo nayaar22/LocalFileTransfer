@@ -40,6 +40,10 @@ enum BrowserCommands {
             BrowserCommand(id: "history", title: "Historique", symbol: "clock", keywords: ["historique", "history"]) { ui.history = true },
             BrowserCommand(id: "bookmarks", title: "Favoris", symbol: "star.fill", keywords: ["favoris", "bookmarks"]) { ui.bookmarks = true },
             BrowserCommand(id: "settings", title: "Réglages du navigateur", symbol: "slider.horizontal.3", keywords: ["reglages", "settings", "options", "scripts", "bouclier"]) { ui.settings = true },
+            BrowserCommand(id: "geo", title: Geo.enabled ? "Désactiver la localisation simulée" : "Activer la localisation simulée (\(Geo.placeName))", symbol: "location", keywords: ["localisation", "position", "france", "pays", "gps", "geo"]) {
+                UserDefaults.standard.set(!Geo.enabled, forKey: "bLocOn")
+                model.applyVirtualCamIfChanged()
+            },
             BrowserCommand(id: "vcam", title: "Caméra virtuelle", symbol: "film", keywords: ["camera", "virtuelle", "video"]) { ui.vcam = true },
             BrowserCommand(id: "endprivate", title: "Effacer la session privée", symbol: "trash", keywords: ["effacer", "prive"]) { model.endPrivateSession() },
             BrowserCommand(id: "home", title: "Retour à Envoyer / Recevoir", symbol: "arrow.left.arrow.right", keywords: ["retour", "envoyer", "recevoir", "pc"]) { router.tab = 0 }
