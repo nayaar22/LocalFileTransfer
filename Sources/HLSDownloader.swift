@@ -88,10 +88,50 @@ enum HLSDownloader {
         return .ts
     }
 
+    /// Conversion TS → MP4 classique. Lance une erreur si le flux n'est pas du H.264 + AAC standard.
+    static func assembleClassic(_ f: Fetched, to base: URL) throws -> URL {
+        let fm = FileManager.default
+        let out = base.appendingPathExtension("mp4")
+        let w = try TSMP4Writer()
+        let head = try w.header()
+        fm.createFile(atPath: out.path, contents: nil)
+        let h = try FileHandle(forWritingTo: out)
+        do {
+            h.write(head)
+            h.write(Data(count: 16))            // en-tête « mdat » (complété à la fin)
+            var payload = 0
+            for file in f.files {
+                let ts = try Data(contentsOf: file)
+                let chunk = try w.push(ts)
+                if !chunk.isEmpty { h.write(chunk); payload += chunk.count }
+            }
+            guard payload > 0 else { throw DLError.convert("aucune donnée vidéo reconnue") }
+            let moov = try w.finish(base: head.count + 16)
+            // « mdat » avec taille sur 64 bits
+            var hdr = Data()
+            hdr.append(contentsOf: [0, 0, 0, 1])
+            hdr.append(contentsOf: Array("mdat".utf8))
+            var big = UInt64(payload + 16).bigEndian
+            hdr.append(Data(bytes: &big, count: 8))
+            try h.seek(toOffset: UInt64(head.count))
+            h.write(hdr)
+            try h.seekToEnd()
+            h.write(moov)
+            try h.close()
+            MP4Fix.lastReport = w.info
+            return out
+        } catch {
+            try? h.close()
+            try? fm.removeItem(at: out)
+            throw error
+        }
+    }
+
     /// Assemble les segments en un seul fichier. Renvoie le fichier et son type.
     static func assemble(_ f: Fetched, to base: URL) throws -> (url: URL, container: Container, transmuxed: Bool) {
         let kind = sniff(f.files[0], hasInit: f.initData != nil)
         let fm = FileManager.default
+        MP4Fix.lastReport = ""
 
         func append(to handle: FileHandle, from url: URL) throws {
             let r = try FileHandle(forReadingFrom: url)
@@ -105,6 +145,11 @@ enum HLSDownloader {
 
         switch kind {
         case .ts:
+            // Méthode 1 : MP4 classique (tables d'échantillons) — la plus compatible avec iOS et Photos.
+            if let clean = try? assembleClassic(f, to: base) {
+                return (clean, .fmp4, true)
+            }
+            // Méthode 2 (repli) : MP4 fragmenté via mux.js.
             let out = base.appendingPathExtension("mp4")
             fm.createFile(atPath: out.path, contents: nil)
             let h = try FileHandle(forWritingTo: out)

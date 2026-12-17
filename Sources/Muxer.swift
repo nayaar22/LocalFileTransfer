@@ -149,6 +149,16 @@ enum Muxer {
             try? FileManager.default.removeItem(at: dest)
             return nil
         }
+        // Fichier déjà propre (MP4 classique) : inutile de le réencoder.
+        if audio == nil, let v = video {
+            let r0 = await check(v, needVideo: true)
+            if r0.level == 2 {
+                try? FileManager.default.removeItem(at: dest)
+                if (try? FileManager.default.copyItem(at: v, to: dest)) != nil { return " (MP4 direct, sans perte)" }
+            } else {
+                lastFailure += "contrôle direct : " + r0.why + " ; "
+            }
+        }
         let noSound = " (SANS LE SON : la piste son n'a pas pu être convertie)"
         let attempts: [(String, String, String, Bool, Bool)] = [
             ("HQ", AVAssetExportPresetHighestQuality, " (converti pour Photos)", true, true),
