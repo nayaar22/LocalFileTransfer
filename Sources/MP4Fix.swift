@@ -97,9 +97,7 @@ enum MP4Fix {
             if t.isVideo { vSec = max(vSec, sec) }
             if t.isAudio { aSec = max(aSec, sec) }
         }
-        // La durée du film est celle de l'image : un son trop long ne doit pas rallonger la vidéo.
-        if vSec > 0 { movie = vSec }
-        guard movie > 0, mvhdDur >= 0 else { return nil }
+                guard movie > 0, mvhdDur >= 0 else { return nil }
         lastReport = String(format: "image %.0f s, son %.0f s", vSec, aSec)
 
         do {

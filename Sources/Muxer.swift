@@ -4,24 +4,12 @@ import UIKit
 
 enum Muxer {
     /// Réécrit / assemble en .mp4 classique (sans ré-encodage) : vidéo + piste audio séparée éventuelle.
-    static func export(video: URL?, audio: URL?, to dest: URL, reencode: Bool = false, preset: String? = nil) async throws {
+    static func export(video: URL?, audio: URL?, to dest: URL, reencode: Bool = false, preset: String? = nil, clip: Bool = false) async throws {
         let comp = AVMutableComposition()
         var added = false
-        // Durée de l'image : tout le reste (son) est coupé à cette longueur, sinon la dernière image reste figée.
-        var limit = CMTime.positiveInfinity
         if let v = video {
             let a = AVURLAsset(url: v)
-            var longest = CMTime.zero
-            for t in try await a.loadTracks(withMediaType: .video) {
-                let r = try await t.load(.timeRange)
-                if CMTimeCompare(r.duration, longest) > 0 { longest = r.duration }
-            }
-            if CMTimeGetSeconds(longest) > 0.5 { limit = longest }
-        }
-
-        if let v = video {
-            let a = AVURLAsset(url: v)
-            let dur = CMTimeMinimum(try await a.load(.duration), limit)
+            let dur = try await a.load(.duration)
             for t in try await a.loadTracks(withMediaType: .video) {
                 if let c = comp.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid) {
                     try c.insertTimeRange(CMTimeRange(start: .zero, duration: dur), of: t, at: .zero)
@@ -38,7 +26,7 @@ enum Muxer {
         }
         if let au = audio {
             let a = AVURLAsset(url: au)
-            let dur = CMTimeMinimum(try await a.load(.duration), limit)
+            let dur = try await a.load(.duration)
             for t in try await a.loadTracks(withMediaType: .audio) {
                 if let c = comp.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) {
                     try c.insertTimeRange(CMTimeRange(start: .zero, duration: dur), of: t, at: .zero)
@@ -56,6 +44,10 @@ enum Muxer {
         let isAudioOnly = video == nil
         session.outputFileType = isAudioOnly ? .m4a : .mp4
         session.shouldOptimizeForNetworkUse = true
+        // Option : couper le son à la durée de l'image (sinon la dernière image reste figée pendant que le son continue).
+        if clip, let v = video, let vd = await videoTrackDuration(v) {
+            session.timeRange = CMTimeRange(start: .zero, duration: vd)
+        }
         await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
             session.exportAsynchronously { c.resume() }
         }
@@ -63,6 +55,19 @@ enum Muxer {
             try? FileManager.default.removeItem(at: dest)
             throw DLError.convert(session.error?.localizedDescription ?? "export échoué")
         }
+    }
+
+    /// Durée de la piste image seule, ou nil si on ne peut pas la lire.
+    static func videoTrackDuration(_ url: URL) async -> CMTime? {
+        let a = AVURLAsset(url: url)
+        guard let tracks = try? await a.loadTracks(withMediaType: .video) else { return nil }
+        var longest = CMTime.zero
+        for t in tracks {
+            if let r = try? await t.load(.timeRange), CMTimeCompare(r.duration, longest) > 0 { longest = r.duration }
+        }
+        guard let total = try? await a.load(.duration) else { return nil }
+        guard CMTimeGetSeconds(longest) > 0.5, CMTimeCompare(longest, total) < 0 else { return nil }
+        return longest
     }
 
     static func hasVideo(_ url: URL) async -> Bool {
@@ -110,15 +115,16 @@ enum Muxer {
             try? FileManager.default.removeItem(at: dest)
             return nil
         }
-        let attempts: [(String, String)] = [
-            (AVAssetExportPresetHighestQuality, " (converti pour Photos)"),
-            (AVAssetExportPreset1280x720, " (converti en 720p pour Photos)"),
-            (AVAssetExportPresetPassthrough, " (sans réencodage)")
+        let attempts: [(String, String, Bool)] = [
+            (AVAssetExportPresetHighestQuality, " (converti pour Photos)", true),
+            (AVAssetExportPresetHighestQuality, " (converti pour Photos)", false),
+            (AVAssetExportPreset1280x720, " (converti en 720p pour Photos)", false),
+            (AVAssetExportPresetPassthrough, " (sans réencodage)", false)
         ]
-        for (preset, note) in attempts {
+        for (preset, note, clip) in attempts {
             if Task.isCancelled { break }
             do {
-                try await export(video: video, audio: audio, to: dest, preset: preset)
+                try await export(video: video, audio: audio, to: dest, preset: preset, clip: clip)
                 if await validate(dest, needVideo: true) { return note }
             } catch {}
             try? FileManager.default.removeItem(at: dest)
