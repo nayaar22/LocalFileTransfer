@@ -121,6 +121,7 @@ enum HLSDownloader {
                 }
                 try h.close()
                 guard wrote > 0 else { throw DLError.convert("aucune donnée vidéo reconnue") }
+                MP4Fix.fixDurations(out)
                 return (out, .fmp4, true)
             } catch {
                 // Repli : on garde le flux brut (.ts), lisible par VLC ou un PC.
