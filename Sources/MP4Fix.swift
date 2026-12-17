@@ -15,6 +15,8 @@ enum MP4Fix {
         var timescale = 0
         var mdhdDur = -1   // position absolue du champ « durée » de mdhd
         var tkhdDur = -1   // idem pour tkhd
+        var isVideo = false
+        var isAudio = false
     }
 
     private static func u32(_ b: [UInt8], _ o: Int) -> Int {
@@ -45,9 +47,13 @@ enum MP4Fix {
         return Data([UInt8((x >> 24) & 255), UInt8((x >> 16) & 255), UInt8((x >> 8) & 255), UInt8(x & 255)])
     }
 
+    /// Résumé de la dernière réparation (durées vidéo / audio), pour le diagnostic.
+    static var lastReport = ""
+
     /// Renvoie la durée corrigée en secondes, ou nil si rien n'a été modifié.
     @discardableResult
     static func fixDurations(_ url: URL) -> Double? {
+        lastReport = ""
         guard let h = try? FileHandle(forUpdating: url) else { return nil }
         defer { try? h.close() }
         guard let fileSize = try? h.seekToEnd() else { return nil }
@@ -82,10 +88,19 @@ enum MP4Fix {
         }
 
         var movie = 0.0
+        var vSec = 0.0
+        var aSec = 0.0
         for (id, t) in tracks {
-            if let e = ends[id], t.timescale > 0 { movie = max(movie, Double(e) / Double(t.timescale)) }
+            guard let e = ends[id], t.timescale > 0 else { continue }
+            let sec = Double(e) / Double(t.timescale)
+            movie = max(movie, sec)
+            if t.isVideo { vSec = max(vSec, sec) }
+            if t.isAudio { aSec = max(aSec, sec) }
         }
+        // La durée du film est celle de l'image : un son trop long ne doit pas rallonger la vidéo.
+        if vSec > 0 { movie = vSec }
         guard movie > 0, mvhdDur >= 0 else { return nil }
+        lastReport = String(format: "image %.0f s, son %.0f s", vSec, aSec)
 
         do {
             try h.seek(toOffset: UInt64(mvhdDur))
@@ -121,10 +136,15 @@ enum MP4Fix {
                     t.tkhdDur = base + c2.payload + 20
                 }
                 if c2.type == "mdia" {
-                    for c3 in children(b, c2.payload, c2.end) where c3.type == "mdhd" {
-                        if c3.payload < b.count, b[c3.payload] == 0 {
+                    for c3 in children(b, c2.payload, c2.end) {
+                        if c3.type == "mdhd", c3.payload < b.count, b[c3.payload] == 0 {
                             t.timescale = u32(b, c3.payload + 12)
                             t.mdhdDur = base + c3.payload + 16
+                        }
+                        if c3.type == "hdlr", c3.payload + 12 <= b.count {
+                            let kind = String(decoding: b[(c3.payload + 8)..<(c3.payload + 12)], as: UTF8.self)
+                            t.isVideo = (kind == "vide")
+                            t.isAudio = (kind == "soun")
                         }
                     }
                 }

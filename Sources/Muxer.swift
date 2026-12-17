@@ -7,10 +7,21 @@ enum Muxer {
     static func export(video: URL?, audio: URL?, to dest: URL, reencode: Bool = false, preset: String? = nil) async throws {
         let comp = AVMutableComposition()
         var added = false
+        // Durée de l'image : tout le reste (son) est coupé à cette longueur, sinon la dernière image reste figée.
+        var limit = CMTime.positiveInfinity
+        if let v = video {
+            let a = AVURLAsset(url: v)
+            var longest = CMTime.zero
+            for t in try await a.loadTracks(withMediaType: .video) {
+                let r = try await t.load(.timeRange)
+                if CMTimeCompare(r.duration, longest) > 0 { longest = r.duration }
+            }
+            if CMTimeGetSeconds(longest) > 0.5 { limit = longest }
+        }
 
         if let v = video {
             let a = AVURLAsset(url: v)
-            let dur = try await a.load(.duration)
+            let dur = CMTimeMinimum(try await a.load(.duration), limit)
             for t in try await a.loadTracks(withMediaType: .video) {
                 if let c = comp.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid) {
                     try c.insertTimeRange(CMTimeRange(start: .zero, duration: dur), of: t, at: .zero)
@@ -27,7 +38,7 @@ enum Muxer {
         }
         if let au = audio {
             let a = AVURLAsset(url: au)
-            let dur = try await a.load(.duration)
+            let dur = CMTimeMinimum(try await a.load(.duration), limit)
             for t in try await a.loadTracks(withMediaType: .audio) {
                 if let c = comp.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) {
                     try c.insertTimeRange(CMTimeRange(start: .zero, duration: dur), of: t, at: .zero)

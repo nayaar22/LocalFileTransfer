@@ -314,7 +314,7 @@ final class DownloadManager: ObservableObject {
                 try await finish(id, raw, photos: false, keepDetail: true)
                 return
             }
-            if !note.isEmpty { update(id) { $0.detail = "Converti" + note } }
+            if !note.isEmpty { update(id) { $0.detail = "Converti" + note + (MP4Fix.lastReport.isEmpty ? "" : " [" + MP4Fix.lastReport + "]") } }
         }
         try await finish(id, dest)
     }
