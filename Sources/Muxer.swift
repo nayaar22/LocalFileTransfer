@@ -4,7 +4,7 @@ import UIKit
 
 enum Muxer {
     /// Réécrit / assemble en .mp4 classique (sans ré-encodage) : vidéo + piste audio séparée éventuelle.
-    static func export(video: URL?, audio: URL?, to dest: URL, reencode: Bool = false, preset: String? = nil, clip: Bool = false) async throws {
+    static func export(video: URL?, audio: URL?, to dest: URL, reencode: Bool = false, preset: String? = nil, clip: Bool = false, withAudio: Bool = true) async throws {
         let comp = AVMutableComposition()
         var added = false
         if let v = video {
@@ -17,14 +17,14 @@ enum Muxer {
                     added = true
                 }
             }
-            for t in try await a.loadTracks(withMediaType: .audio) where audio == nil {
+            for t in try await a.loadTracks(withMediaType: .audio) where audio == nil && withAudio {
                 if let c = comp.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) {
                     try c.insertTimeRange(CMTimeRange(start: .zero, duration: dur), of: t, at: .zero)
                     added = true
                 }
             }
         }
-        if let au = audio {
+        if let au = audio, withAudio {
             let a = AVURLAsset(url: au)
             let dur = try await a.load(.duration)
             for t in try await a.loadTracks(withMediaType: .audio) {
@@ -53,7 +53,15 @@ enum Muxer {
         }
         guard session.status == .completed else {
             try? FileManager.default.removeItem(at: dest)
-            throw DLError.convert(session.error?.localizedDescription ?? "export échoué")
+            let e = session.error as NSError?
+            var msg = e?.localizedDescription ?? "export échoué"
+            if let e {
+                msg += " [\(e.domain) \(e.code)"
+                if let u = e.userInfo[NSUnderlyingErrorKey] as? NSError { msg += ", cause \(u.domain) \(u.code)" }
+                if let r = e.localizedFailureReason { msg += ", \(r)" }
+                msg += "]"
+            }
+            throw DLError.convert(msg)
         }
     }
 
@@ -141,19 +149,22 @@ enum Muxer {
             try? FileManager.default.removeItem(at: dest)
             return nil
         }
-        let attempts: [(String, String, String, Bool)] = [
-            ("HQ", AVAssetExportPresetHighestQuality, " (converti pour Photos)", true),
-            ("HQ", AVAssetExportPresetHighestQuality, " (converti pour Photos)", false),
-            ("720p", AVAssetExportPreset1280x720, " (converti en 720p pour Photos)", false),
-            ("direct", AVAssetExportPresetPassthrough, " (sans réencodage)", false)
+        let noSound = " (SANS LE SON : la piste son n'a pas pu être convertie)"
+        let attempts: [(String, String, String, Bool, Bool)] = [
+            ("HQ", AVAssetExportPresetHighestQuality, " (converti pour Photos)", true, true),
+            ("HQ", AVAssetExportPresetHighestQuality, " (converti pour Photos)", false, true),
+            ("720p", AVAssetExportPreset1280x720, " (converti en 720p pour Photos)", false, true),
+            ("direct", AVAssetExportPresetPassthrough, " (sans réencodage)", false, true),
+            ("HQ muet", AVAssetExportPresetHighestQuality, noSound, false, false),
+            ("direct muet", AVAssetExportPresetPassthrough, noSound, false, false)
         ]
         let spare = dest.deletingLastPathComponent().appendingPathComponent(".repli-" + UUID().uuidString + ".mp4")
         var spareNote: String?
-        for (label, preset, note, clip) in attempts {
+        for (label, preset, note, clip, sound) in attempts {
             if Task.isCancelled { break }
             let tag = label + (clip ? "+coupe" : "")
             do {
-                try await export(video: video, audio: audio, to: dest, preset: preset, clip: clip)
+                try await export(video: video, audio: audio, to: dest, preset: preset, clip: clip, withAudio: sound)
                 let r = await check(dest, needVideo: true)
                 if r.level == 2 {
                     try? FileManager.default.removeItem(at: spare)
