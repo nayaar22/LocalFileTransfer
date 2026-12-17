@@ -8,50 +8,56 @@ struct TabCard: View {
     let onClose: () -> Void
 
     var body: some View {
-        ZStack(alignment: .topLeading) {
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .fill(Color(.secondarySystemBackground))
-            if let img = tab.snapshot {
-                Image(uiImage: img)
-                    .resizable()
-                    .scaledToFill()
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                    .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-            } else {
-                VStack(spacing: 8) {
-                    Image(systemName: tab.isBlank ? "square.grid.2x2" : "globe")
-                        .font(.largeTitle)
-                        .foregroundStyle(space.color.opacity(0.7))
-                    Text(tab.isBlank ? "Accueil" : tab.host).font(.caption).foregroundStyle(.secondary)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
+        VStack(spacing: 0) {
             HStack(spacing: 6) {
                 if tab.pinned { Image(systemName: "pin.fill").font(.caption2) }
-                Text(tab.displayTitle).font(.caption.weight(.semibold)).lineLimit(1)
-                Spacer(minLength: 4)
+                Text(tab.displayTitle)
+                    .font(.caption.weight(.semibold))
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 Button(action: onClose) {
-                    Image(systemName: "xmark.circle.fill").font(.title3).symbolRenderingMode(.hierarchical)
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.title3)
+                        .symbolRenderingMode(.hierarchical)
+                        .frame(width: 30, height: 30)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.borderless)
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 8)
-            .frame(maxWidth: .infinity)
-            .background(.ultraThinMaterial)
-            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .padding(.leading, 10)
+            .padding(.trailing, 4)
+            .frame(height: 38)
+            .background(Color(.tertiarySystemBackground))
+
+            Color(.secondarySystemBackground)
+                .overlay(alignment: .top) {
+                    if let img = tab.snapshot {
+                        Image(uiImage: img)
+                            .resizable()
+                            .scaledToFill()
+                    } else {
+                        VStack(spacing: 8) {
+                            Image(systemName: tab.isBlank ? "square.grid.2x2" : "globe")
+                                .font(.largeTitle)
+                                .foregroundStyle(space.color.opacity(0.7))
+                            Text(tab.isBlank ? "Accueil" : tab.host).font(.caption).foregroundStyle(.secondary)
+                        }
+                        .frame(maxHeight: .infinity)
+                    }
+                }
+                .clipped()
+                .contentShape(Rectangle())
+                .onTapGesture(perform: onOpen)
         }
         .frame(height: 210)
+        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .stroke(selected ? space.color : Color.clear, lineWidth: 3)
+                .stroke(selected ? space.color : Color.gray.opacity(0.25), lineWidth: selected ? 3 : 1)
         )
-        .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .onTapGesture(perform: onOpen)
     }
 }
 
-@MainActor
 struct TabSwitcherView: View {
     @ObservedObject var model: BrowserModel
     @ObservedObject var store: BrowserStore
