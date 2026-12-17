@@ -88,6 +88,9 @@ enum HLSDownloader {
         return .ts
     }
 
+    /// Raison de l'échec de la conversion classique (diagnostic).
+    static var classicNote = ""
+
     /// Conversion TS → MP4 classique. Lance une erreur si le flux n'est pas du H.264 + AAC standard.
     static func assembleClassic(_ f: Fetched, to base: URL) throws -> URL {
         let fm = FileManager.default
@@ -132,6 +135,7 @@ enum HLSDownloader {
         let kind = sniff(f.files[0], hasInit: f.initData != nil)
         let fm = FileManager.default
         MP4Fix.lastReport = ""
+        classicNote = ""
 
         func append(to handle: FileHandle, from url: URL) throws {
             let r = try FileHandle(forReadingFrom: url)
@@ -146,8 +150,12 @@ enum HLSDownloader {
         switch kind {
         case .ts:
             // Méthode 1 : MP4 classique (tables d'échantillons) — la plus compatible avec iOS et Photos.
-            if let clean = try? assembleClassic(f, to: base) {
+            classicNote = ""
+            do {
+                let clean = try assembleClassic(f, to: base)
                 return (clean, .fmp4, true)
+            } catch {
+                classicNote = "méthode classique : " + error.localizedDescription
             }
             // Méthode 2 (repli) : MP4 fragmenté via mux.js.
             let out = base.appendingPathExtension("mp4")

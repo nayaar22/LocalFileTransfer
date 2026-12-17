@@ -309,9 +309,10 @@ final class DownloadManager: ObservableObject {
             guard let note else {
                 // Illisible par iOS : on garde le fichier brut dans Téléchargements, sans l'envoyer dans Photos.
                 let raw = TransferModel.uniqueURL(in: Self.folder, name: "\(name)-brut.mp4")
+                let kindName = vOut.container == .fmp4 ? (vOut.transmuxed ? "ts→mp4" : "fmp4") : "autre"
+                let why = Muxer.lastFailure + " [" + Diag.describe(vOut.url, kind: kindName) + (HLSDownloader.classicNote.isEmpty ? "" : " ; " + HLSDownloader.classicNote) + (MP4Fix.lastReport.isEmpty ? "" : " ; " + MP4Fix.lastReport) + "]"
                 try FileManager.default.moveItem(at: vOut.url, to: raw)
-                let why = Muxer.lastFailure
-                update(id) { $0.detail = "iOS ne sait pas lire ce format : fichier brut gardé (lisible sur PC avec VLC). Détail : " + why }
+                update(id) { $0.detail = "iOS ne sait pas lire ce format : fichier brut gardé (à essayer sur PC avec VLC). Détail : " + why }
                 try await finish(id, raw, photos: false, keepDetail: true)
                 return
             }
