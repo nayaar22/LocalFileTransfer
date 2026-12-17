@@ -1,20 +1,31 @@
 import SwiftUI
 
+/// Permet au navigateur (qui masque la barre d'onglets de l'app) de revenir aux autres écrans.
+final class AppRouter: ObservableObject {
+    @Published var tab = 0
+}
+
 struct ContentView: View {
     @StateObject private var model = TransferModel()
+    @StateObject private var router = AppRouter()
 
     var body: some View {
-        TabView {
+        TabView(selection: $router.tab) {
             SendView()
                 .tabItem { Label("Envoyer", systemImage: "arrow.up.circle.fill") }
+                .tag(0)
             ReceiveView()
                 .tabItem { Label("Recevoir", systemImage: "arrow.down.circle.fill") }
+                .tag(1)
             BrowserView()
                 .tabItem { Label("Navigateur", systemImage: "safari") }
+                .tag(2)
             SettingsView()
                 .tabItem { Label("Réglages", systemImage: "gearshape.fill") }
+                .tag(3)
         }
         .environmentObject(model)
+        .environmentObject(router)
     }
 }
 

@@ -18,11 +18,11 @@ struct DownloadsView: View {
                     if !sniffer {
                         Text("La détection est désactivée (réglages ci-dessous).")
                             .font(.footnote).foregroundStyle(.secondary)
-                    } else if manager.candidates.isEmpty {
+                    } else if manager.visibleCandidates.isEmpty {
                         Text("Rien détecté pour l'instant. Lance la lecture de la vidéo sur la page, puis reviens ici.")
                             .font(.footnote).foregroundStyle(.secondary)
                     }
-                    ForEach(manager.candidates) { c in
+                    ForEach(manager.visibleCandidates) { c in
                         Button { tryStart(c) } label: { row(c) }
                             .buttonStyle(.plain)
                     }

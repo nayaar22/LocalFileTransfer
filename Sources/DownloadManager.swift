@@ -26,6 +26,10 @@ final class DownloadManager: ObservableObject {
 
     weak var webView: WKWebView?
     var userAgent = ""
+    @Published var activeTabID: UUID?
+
+    /// Médias de l'onglet affiché.
+    var visibleCandidates: [MediaCandidate] { candidates.filter { $0.tab == activeTabID } }
 
     private var tasks: [UUID: Task<Void, Never>] = [:]
 
@@ -57,6 +61,18 @@ final class DownloadManager: ObservableObject {
     }
 
     func resetCandidates() { candidates.removeAll() }
+
+    func resetCandidates(tab: UUID) { candidates.removeAll { $0.tab == tab } }
+
+    /// Fichier téléchargé par le navigateur lui-même (pièce jointe, PDF…).
+    func addFinished(title: String, file: URL) {
+        var job = DownloadJob(title: title)
+        job.status = .done
+        job.progress = 1
+        job.fileURL = file
+        job.detail = "Enregistré dans Téléchargements"
+        jobs.insert(job, at: 0)
+    }
 
     func cancel(_ id: UUID) {
         tasks[id]?.cancel()

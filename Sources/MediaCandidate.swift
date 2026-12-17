@@ -28,6 +28,7 @@ struct MediaCandidate: Identifiable {
     var live: Bool
     var capture: Bool
     var frame: WKFrameInfo?
+    var tab: UUID?
 
     var host: String { URL(string: url)?.host ?? "" }
 
