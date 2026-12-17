@@ -366,25 +366,36 @@ function rle(values) {
   return out;
 }
 
+/* Tables : on fabrique directement les octets (pas d'apply() avec des dizaines de milliers d'arguments). */
+function wordTable(type, version, words) {
+  var n = words.length, out = new Uint8Array(4 + n * 4), i, v;
+  out[0] = version;
+  for (i = 0; i < n; i++) {
+    v = words[i];
+    if (v < 0) { v += 4294967296; }
+    out[4 + i * 4] = (v >>> 24) & 255; out[5 + i * 4] = (v >>> 16) & 255; out[6 + i * 4] = (v >>> 8) & 255; out[7 + i * 4] = v & 255;
+  }
+  return box(type, out);
+}
+
 function stscFor(chunks) {
   var counts = [], i;
   for (i = 0; i < chunks.length; i++) { counts.push(chunks[i][1]); }
-  var runs = [], first = 1;
-  var r = rle(counts);
-  for (i = 0; i < r.length; i++) { runs.push(u32(first), u32(r[i][1]), u32(1)); first += r[i][0]; }
-  return fullbox.apply(null, ['stsc', 0, 0, u32(r.length)].concat(runs));
+  var r = rle(counts), words = [r.length], first = 1;
+  for (i = 0; i < r.length; i++) { words.push(first, r[i][1], 1); first += r[i][0]; }
+  return wordTable('stsc', 0, words);
 }
 
 function stcoFor(chunks, base) {
-  var arr = [], i;
-  for (i = 0; i < chunks.length; i++) { arr.push(u32(base + chunks[i][0])); }
-  return fullbox.apply(null, ['stco', 0, 0, u32(chunks.length)].concat(arr));
+  var words = [chunks.length], i;
+  for (i = 0; i < chunks.length; i++) { words.push(base + chunks[i][0]); }
+  return wordTable('stco', 0, words);
 }
 
 function stszFor(sizes) {
-  var arr = [], i;
-  for (i = 0; i < sizes.length; i++) { arr.push(u32(sizes[i])); }
-  return fullbox.apply(null, ['stsz', 0, 0, u32(0), u32(sizes.length)].concat(arr));
+  var words = [0, sizes.length], i;
+  for (i = 0; i < sizes.length; i++) { words.push(sizes[i]); }
+  return wordTable('stsz', 0, words);
 }
 
 function trakBox(id, kind, timescale, durMedia, durMovieMs, tkhdExtra, stbl, edits) {
@@ -422,13 +433,20 @@ function tsFinish(base) {
     var sps = TS.sps, pps = TS.pps, avcc = [1, TS.profile, TS.compat, TS.level, 0xff, 0xe1].concat(u16(sps.length), Array.prototype.slice.call(sps), [1], u16(pps.length), Array.prototype.slice.call(pps));
     if ([100, 110, 122, 144].indexOf(TS.profile) >= 0) { avcc = avcc.concat([0xfc | TS.chroma, 0xf8 | (TS.bitDepth - 8), 0xf8 | (TS.bitDepth - 8), 0]); }
     var avc1 = box('avc1', zeros(6), u16(1), zeros(16), u16(TS.width), u16(TS.height), u32(0x00480000), u32(0x00480000), u32(0), u16(1), zeros(32), u16(0x18), u16(0xffff), box('avcC', avcc));
-    var sttsV = fullbox.apply(null, ['stts', 0, 0, u32(rle(durs).length)].concat(rle(durs).map(function (e) { return [].concat(u32(e[0]), u32(e[1])); })));
+    var rd = rle(durs), wd = [rd.length], k;
+    for (k = 0; k < rd.length; k++) { wd.push(rd[k][0], rd[k][1]); }
+    var sttsV = wordTable('stts', 0, wd);
     var cttsV = null;
     var cr = rle(ctos), anyCto = cr.length > 1 || cr[0][1] !== 0;
-    if (anyCto) { cttsV = fullbox.apply(null, ['ctts', neg ? 1 : 0, 0, u32(cr.length)].concat(cr.map(function (e) { return [].concat(u32(e[0]), u32(e[1] < 0 ? (e[1] + 4294967296) : e[1])); }))); }
-    var keys = [];
-    for (i = 0; i < nV; i++) { if (TS.vKey[i]) { keys.push(u32(i + 1)); } }
-    var stssV = fullbox.apply(null, ['stss', 0, 0, u32(keys.length)].concat(keys));
+    if (anyCto) {
+      var wc = [cr.length];
+      for (k = 0; k < cr.length; k++) { wc.push(cr[k][0], cr[k][1]); }
+      cttsV = wordTable('ctts', neg ? 1 : 0, wc);
+    }
+    var wk = [0];
+    for (i = 0; i < nV; i++) { if (TS.vKey[i]) { wk.push(i + 1); } }
+    wk[0] = wk.length - 1;
+    var stssV = wordTable('stss', 0, wk);
     var stblV = box.apply(null, ['stbl', fullbox('stsd', 0, 0, u32(1), avc1), sttsV].concat(cttsV ? [cttsV] : [], [stssV, stscFor(TS.vChunks), stszFor(TS.vSizes), stcoFor(TS.vChunks, base)]));
     var vDurMs = Math.round((vDur - cto0) / 90);
     var vEdit = [[vDurMs, cto0]];
